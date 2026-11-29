@@ -1,0 +1,1334 @@
+{
+  "agentLink": {
+    "error": null,
+    "launchFlags": false,
+    "launcher": false,
+    "mcpFlag": false,
+    "port": null
+  },
+  "artboardTool": {
+    "adding": false,
+    "auto_nest": true,
+    "auto_size_canvas": true,
+    "background": "white",
+    "background_color": "#ffffff",
+    "height": 1334,
+    "keep_relative_position": true,
+    "shrinkwrap_on_save": true,
+    "width": 750
+  },
+  "brush": {
+    "hardness": 1.0,
+    "opacity": 1.0,
+    "size": 20.0
+  },
+  "brushModeMenu": null,
+  "brushPicker": null,
+  "camTransform": null,
+  "cameraRaw": null,
+  "canvasToolMenu": null,
+  "dialogs": [],
+  "distort": {
+    "perspective": null,
+    "puppet": null
+  },
+  "dockTabs": {
+    "brushes": 0,
+    "color": 0,
+    "history": 0,
+    "layers": 0,
+    "navigator": 0,
+    "properties": 0
+  },
+  "docking": {
+    "hidden": [
+      [
+        "character",
+        {
+          "anchor": "paragraph",
+          "closed_with": [
+            "character",
+            "paragraph"
+          ],
+          "floating": null,
+          "group": {
+            "column": {
+              "iconic": false,
+              "iconic_width": null,
+              "side": "End",
+              "width": null
+            },
+            "height": null,
+            "minimized": false
+          },
+          "placement": {
+            "Tab": {
+              "before": "paragraph"
+            }
+          },
+          "sibling": [],
+          "size": null,
+          "stack": null
+        }
+      ],
+      [
+        "paragraph",
+        {
+          "anchor": "layers",
+          "closed_with": [
+            "character",
+            "paragraph"
+          ],
+          "floating": null,
+          "group": {
+            "column": {
+              "iconic": false,
+              "iconic_width": null,
+              "side": "End",
+              "width": null
+            },
+            "height": null,
+            "minimized": false
+          },
+          "placement": {
+            "Group": {
+              "below": false
+            }
+          },
+          "sibling": [],
+          "size": null,
+          "stack": null
+        }
+      ],
+      [
+        "styles",
+        {
+          "anchor": null,
+          "floating": [
+            400.0,
+            140.0,
+            300.0,
+            420.0
+          ],
+          "group": {
+            "column": {
+              "iconic": false,
+              "iconic_width": null,
+              "side": null,
+              "width": null
+            },
+            "height": null,
+            "minimized": false
+          },
+          "placement": {
+            "Tab": {
+              "before": null
+            }
+          },
+          "sibling": [],
+          "size": null,
+          "stack": null
+        }
+      ],
+      [
+        "shapes",
+        {
+          "anchor": null,
+          "floating": [
+            400.0,
+            140.0,
+            300.0,
+            420.0
+          ],
+          "group": {
+            "column": {
+              "iconic": false,
+              "iconic_width": null,
+              "side": null,
+              "width": null
+            },
+            "height": null,
+            "minimized": false
+          },
+          "placement": {
+            "Tab": {
+              "before": null
+            }
+          },
+          "sibling": [],
+          "size": null,
+          "stack": null
+        }
+      ],
+      [
+        "toolPresets",
+        {
+          "anchor": null,
+          "floating": [
+            400.0,
+            140.0,
+            300.0,
+            380.0
+          ],
+          "group": {
+            "column": {
+              "iconic": false,
+              "iconic_width": null,
+              "side": null,
+              "width": null
+            },
+            "height": null,
+            "minimized": false
+          },
+          "placement": {
+            "Tab": {
+              "before": null
+            }
+          },
+          "sibling": [],
+          "size": null,
+          "stack": null
+        }
+      ],
+      [
+        "cloneSource",
+        {
+          "anchor": null,
+          "floating": [
+            400.0,
+            140.0,
+            300.0,
+            360.0
+          ],
+          "group": {
+            "column": {
+              "iconic": false,
+              "iconic_width": null,
+              "side": null,
+              "width": null
+            },
+            "height": null,
+            "minimized": false
+          },
+          "placement": {
+            "Tab": {
+              "before": null
+            }
+          },
+          "sibling": [],
+          "size": null,
+          "stack": null
+        }
+      ],
+      [
+        "characterStyles",
+        {
+          "anchor": null,
+          "floating": [
+            400.0,
+            140.0,
+            280.0,
+            360.0
+          ],
+          "group": {
+            "column": {
+              "iconic": false,
+              "iconic_width": null,
+              "side": null,
+              "width": null
+            },
+            "height": null,
+            "minimized": false
+          },
+          "placement": {
+            "Tab": {
+              "before": null
+            }
+          },
+          "sibling": [],
+          "size": null,
+          "stack": null
+        }
+      ],
+      [
+        "paragraphStyles",
+        {
+          "anchor": null,
+          "floating": [
+            400.0,
+            140.0,
+            280.0,
+            360.0
+          ],
+          "group": {
+            "column": {
+              "iconic": false,
+              "iconic_width": null,
+              "side": null,
+              "width": null
+            },
+            "height": null,
+            "minimized": false
+          },
+          "placement": {
+            "Tab": {
+              "before": null
+            }
+          },
+          "sibling": [],
+          "size": null,
+          "stack": null
+        }
+      ],
+      [
+        "glyphs",
+        {
+          "anchor": null,
+          "floating": [
+            400.0,
+            140.0,
+            360.0,
+            320.0
+          ],
+          "group": {
+            "column": {
+              "iconic": false,
+              "iconic_width": null,
+              "side": null,
+              "width": null
+            },
+            "height": null,
+            "minimized": false
+          },
+          "placement": {
+            "Tab": {
+              "before": null
+            }
+          },
+          "sibling": [],
+          "size": null,
+          "stack": null
+        }
+      ],
+      [
+        "timeline",
+        {
+          "anchor": "canvas",
+          "floating": null,
+          "group": null,
+          "placement": {
+            "Split": "Bottom"
+          },
+          "sibling": [
+            "canvas"
+          ],
+          "size": {
+            "FixedSecond": 220.0
+          },
+          "stack": null
+        }
+      ],
+      [
+        "brushSettings",
+        {
+          "anchor": null,
+          "floating": [
+            400.0,
+            140.0,
+            520.0,
+            460.0
+          ],
+          "group": {
+            "column": {
+              "iconic": false,
+              "iconic_width": null,
+              "side": null,
+              "width": null
+            },
+            "height": null,
+            "minimized": false
+          },
+          "placement": {
+            "Tab": {
+              "before": null
+            }
+          },
+          "sibling": [],
+          "size": null,
+          "stack": null
+        }
+      ],
+      [
+        "modifierKeys",
+        {
+          "anchor": null,
+          "floating": [
+            400.0,
+            140.0,
+            240.0,
+            140.0
+          ],
+          "group": {
+            "column": {
+              "iconic": false,
+              "iconic_width": null,
+              "side": null,
+              "width": null
+            },
+            "height": null,
+            "minimized": false
+          },
+          "placement": {
+            "Tab": {
+              "before": null
+            }
+          },
+          "sibling": [],
+          "size": null,
+          "stack": null
+        }
+      ],
+      [
+        "gradientEditor",
+        {
+          "anchor": null,
+          "floating": [
+            400.0,
+            140.0,
+            520.0,
+            440.0
+          ],
+          "group": {
+            "column": {
+              "iconic": false,
+              "iconic_width": null,
+              "side": null,
+              "width": null
+            },
+            "height": null,
+            "minimized": false
+          },
+          "placement": {
+            "Tab": {
+              "before": null
+            }
+          },
+          "sibling": [],
+          "size": null,
+          "stack": null
+        }
+      ],
+      [
+        "measurementLog",
+        {
+          "anchor": null,
+          "floating": [
+            520.0,
+            470.0,
+            620.0,
+            320.0
+          ],
+          "group": {
+            "column": {
+              "iconic": false,
+              "iconic_width": null,
+              "side": null,
+              "width": null
+            },
+            "height": null,
+            "minimized": false
+          },
+          "placement": {
+            "Tab": {
+              "before": null
+            }
+          },
+          "sibling": [],
+          "size": null,
+          "stack": null
+        }
+      ],
+      [
+        "notes",
+        {
+          "anchor": null,
+          "floating": [
+            1140.0,
+            300.0,
+            260.0,
+            300.0
+          ],
+          "group": {
+            "column": {
+              "iconic": false,
+              "iconic_width": null,
+              "side": null,
+              "width": null
+            },
+            "height": null,
+            "minimized": false
+          },
+          "placement": {
+            "Tab": {
+              "before": null
+            }
+          },
+          "sibling": [],
+          "size": null,
+          "stack": null
+        }
+      ]
+    ],
+    "layout": {
+      "floating": [],
+      "root": {
+        "Split": {
+          "axis": "X",
+          "first": {
+            "Dock": {
+              "columns": [
+                {
+                  "groups": [
+                    {
+                      "active": 0,
+                      "height": null,
+                      "minimized": false,
+                      "panels": [
+                        "toolbar"
+                      ]
+                    }
+                  ],
+                  "iconic": false,
+                  "iconic_width": null,
+                  "steps": 1,
+                  "width": null
+                }
+              ],
+              "side": "Start"
+            }
+          },
+          "second": {
+            "Split": {
+              "axis": "X",
+              "first": {
+                "Tabs": {
+                  "active": 0,
+                  "panels": [
+                    "canvas"
+                  ]
+                }
+              },
+              "second": {
+                "Dock": {
+                  "columns": [
+                    {
+                      "groups": [
+                        {
+                          "active": 0,
+                          "height": null,
+                          "minimized": false,
+                          "panels": [
+                            "color",
+                            "swatches",
+                            "gradients",
+                            "patterns"
+                          ]
+                        },
+                        {
+                          "active": 0,
+                          "height": null,
+                          "minimized": false,
+                          "panels": [
+                            "properties",
+                            "adjustments"
+                          ]
+                        },
+                        {
+                          "active": 0,
+                          "height": null,
+                          "minimized": false,
+                          "panels": [
+                            "layers",
+                            "channels",
+                            "paths"
+                          ]
+                        }
+                      ],
+                      "iconic": false,
+                      "iconic_width": null,
+                      "width": null
+                    },
+                    {
+                      "groups": [
+                        {
+                          "active": 0,
+                          "height": null,
+                          "minimized": false,
+                          "panels": [
+                            "navigator",
+                            "histogram",
+                            "info"
+                          ]
+                        },
+                        {
+                          "active": 0,
+                          "height": null,
+                          "minimized": false,
+                          "panels": [
+                            "history",
+                            "actions",
+                            "layerComps"
+                          ]
+                        },
+                        {
+                          "active": 0,
+                          "height": null,
+                          "minimized": false,
+                          "panels": [
+                            "brushes"
+                          ]
+                        }
+                      ],
+                      "iconic": true,
+                      "iconic_width": null,
+                      "width": null
+                    }
+                  ],
+                  "side": "End"
+                }
+              },
+              "size": {
+                "Ratio": 0.800000011920929
+              }
+            }
+          },
+          "size": {
+            "FixedFirst": 60.0
+          }
+        }
+      }
+    },
+    "version": 4
+  },
+  "document": {
+    "activeLayer": 9,
+    "canRedo": false,
+    "canUndo": true,
+    "channels": {
+      "alpha": [],
+      "colors": [
+        {
+          "name": "Red",
+          "visible": true
+        },
+        {
+          "name": "Green",
+          "visible": true
+        },
+        {
+          "name": "Blue",
+          "visible": true
+        }
+      ],
+      "composite": "RGB",
+      "compositeVisible": true,
+      "layerMaskView": null,
+      "quickMask": null,
+      "selectedColors": null,
+      "target": {
+        "kind": "composite"
+      }
+    },
+    "depth": 8,
+    "hasSelection": false,
+    "height": 400,
+    "history": [
+      "New",
+      "New Layer",
+      "Rectangular Marquee",
+      "Fill",
+      "Deselect",
+      "New Layer",
+      "Rectangular Marquee",
+      "Fill",
+      "Deselect",
+      "New Layer",
+      "New Frame"
+    ],
+    "historySource": {
+      "label": "New",
+      "state": 0
+    },
+    "isolatedLayers": [],
+    "lastAppliedComp": null,
+    "layerComps": [],
+    "layerMaskView": null,
+    "layers": [
+      {
+        "blend": "Normal",
+        "bounds": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "clipped": false,
+        "fill": 1.0,
+        "hasMask": false,
+        "hasVectorMask": false,
+        "hasXmp": false,
+        "id": 5,
+        "kind": "Pixel",
+        "labelColor": "none",
+        "linkGroup": null,
+        "name": "Empty",
+        "opacity": 1.0,
+        "selected": false,
+        "vectorMaskEnabled": null,
+        "visible": true
+      },
+      {
+        "blend": "Normal",
+        "bounds": [
+          300,
+          200,
+          120,
+          60
+        ],
+        "clipped": false,
+        "fill": 1.0,
+        "hasMask": false,
+        "hasVectorMask": false,
+        "hasXmp": false,
+        "id": 4,
+        "kind": "Pixel",
+        "labelColor": "none",
+        "linkGroup": null,
+        "name": "Blue",
+        "opacity": 1.0,
+        "selected": false,
+        "vectorMaskEnabled": null,
+        "visible": true
+      },
+      {
+        "blend": "Normal",
+        "bounds": null,
+        "children": [
+          {
+            "blend": "Normal",
+            "bounds": [
+              50,
+              50,
+              100,
+              80
+            ],
+            "clipped": false,
+            "fill": 1.0,
+            "hasMask": false,
+            "hasVectorMask": false,
+            "hasXmp": false,
+            "id": 3,
+            "kind": "Smart Object",
+            "labelColor": "none",
+            "linkGroup": null,
+            "name": "Red",
+            "opacity": 1.0,
+            "selected": false,
+            "smartContents": {
+              "id": 7,
+              "instances": 1
+            },
+            "smartFilters": [],
+            "smartFiltersEnabled": true,
+            "smartSource": {
+              "fileName": "Red.pcraft",
+              "kind": "embedded"
+            },
+            "vectorMaskEnabled": null,
+            "visible": true
+          }
+        ],
+        "clipped": false,
+        "expanded": false,
+        "fill": 1.0,
+        "hasMask": false,
+        "hasVectorMask": true,
+        "hasXmp": false,
+        "id": 9,
+        "kind": "Group",
+        "labelColor": "none",
+        "linkGroup": null,
+        "name": "Red Frame",
+        "opacity": 1.0,
+        "selected": true,
+        "vectorMaskEnabled": true,
+        "visible": true
+      },
+      {
+        "blend": "Normal",
+        "bounds": [
+          0,
+          0,
+          600,
+          400
+        ],
+        "clipped": false,
+        "fill": 1.0,
+        "hasMask": false,
+        "hasVectorMask": false,
+        "hasXmp": false,
+        "id": 2,
+        "kind": "Pixel",
+        "labelColor": "none",
+        "linkGroup": null,
+        "name": "Background",
+        "opacity": 1.0,
+        "selected": false,
+        "vectorMaskEnabled": null,
+        "visible": true
+      }
+    ],
+    "measurement": {
+      "count": 0,
+      "countGroups": 0,
+      "ruler": null,
+      "scale": "1 pixels = 1.0000 pixels"
+    },
+    "mode": "Rgb",
+    "name": "Untitled",
+    "notes": [],
+    "path": null,
+    "quickMask": false,
+    "resolution": 72.0,
+    "revision": 13,
+    "selectedLayers": [
+      9
+    ],
+    "selectionBounds": null,
+    "snapshots": [
+      {
+        "id": 0,
+        "name": "Untitled"
+      }
+    ],
+    "symmetry": null,
+    "timeline": null,
+    "variables": null,
+    "width": 600
+  },
+  "frame": 81,
+  "gpuFallbackNotice": null,
+  "histogram": {
+    "cacheLevel": null,
+    "channel": "composite",
+    "channels": [
+      "composite",
+      "red",
+      "green",
+      "blue",
+      "luminosity",
+      "colors"
+    ],
+    "current": false,
+    "maxCacheLevel": 4,
+    "options": {
+      "channel": "",
+      "highlightWarning": false,
+      "labReadouts": false,
+      "redRight": false,
+      "selectedRegion": false,
+      "shadowWarning": false,
+      "showChannelsInColor": false,
+      "showStatistics": true,
+      "skinTone": true,
+      "source": "",
+      "vectorscope": false,
+      "view": "compact"
+    },
+    "preview": false,
+    "range": null,
+    "revision": null,
+    "source": "entireImage",
+    "sourceShown": false,
+    "stats": null
+  },
+  "jobs": {
+    "background": false,
+    "focus": null,
+    "opening": [],
+    "placing": null,
+    "running": [],
+    "saving": []
+  },
+  "layerMenu": null,
+  "layerPicker": null,
+  "magnetic": {
+    "anchors": [],
+    "live": [],
+    "mode": "",
+    "path": []
+  },
+  "memory": [
+    {
+      "availableBytes": 37731893248,
+      "processResidentBytes": 255942656,
+      "processVirtualBytes": 506937344,
+      "totalBytes": 68585754624
+    },
+    {
+      "effectiveProcessBytes": 34558548173,
+      "processCeilingBytes": 48010028220,
+      "tileBytes": 32156498125,
+      "transientBytes": 2147483648
+    },
+    0
+  ],
+  "notices": [],
+  "panels": {
+    "brushes": true,
+    "character": false,
+    "color": true,
+    "history": true,
+    "layers": true,
+    "navigator": true,
+    "properties": true
+  },
+  "perf": {
+    "fps": 4.001794815063477,
+    "renderPath": {
+      "current": {
+        "detail": "the graphics adapter is a software renderer",
+        "doc": 1,
+        "kind": "softwareAdapter"
+      },
+      "history": [
+        {
+          "detail": "the graphics adapter is a software renderer",
+          "doc": 0,
+          "kind": "softwareAdapter",
+          "t": 62.6482
+        }
+      ]
+    },
+    "slowFrames": [
+      {
+        "command": "",
+        "commandMs": 0.0,
+        "compositeMs": 0.0,
+        "damageMs": 0.0,
+        "frameMs": 98.3127,
+        "gpuMs": null,
+        "inputMs": 62.628699999999995,
+        "path": "cpu",
+        "presentMs": null,
+        "refresh": "",
+        "refreshPx": 0,
+        "t": 0.0,
+        "uploadMs": 0.0
+      },
+      {
+        "command": "file.new",
+        "commandMs": 10.140999999999963,
+        "compositeMs": 6.053600000000074,
+        "damageMs": 0.0,
+        "frameMs": 134.44560000000013,
+        "gpuMs": null,
+        "inputMs": 0.0,
+        "path": "cpu",
+        "presentMs": null,
+        "refresh": "full",
+        "refreshPx": 240000,
+        "t": 662.2819,
+        "uploadMs": 0.0
+      }
+    ],
+    "strokeTrace": null,
+    "timings": {
+      "commandMs": 0.032500000000027285,
+      "compositeMs": 0.7192999999997483,
+      "gpu": false,
+      "gpuAttemptMs": 0.0,
+      "gpuBudgetMb": 0,
+      "gpuFallback": "the graphics adapter is a software renderer",
+      "gpuInfo": {
+        "adapter": "Microsoft Basic Render Driver",
+        "adapters": [],
+        "backend": "dx12",
+        "canvas": "cpu",
+        "deviceType": "cpu",
+        "driver": "10.0.19041.5794",
+        "fallback": "--safe-gpu: CPU renderer for this launch",
+        "lost": null,
+        "preference": "",
+        "present": "",
+        "selected": "cpu",
+        "videoMemoryMb": null
+      },
+      "gpuLayerFit": null,
+      "gpuMs": null,
+      "gpuMsPx": 0,
+      "gpuUploads": 0,
+      "lastCommand": "layer.select",
+      "lastRefresh": "rect",
+      "lastRefreshPx": 12896,
+      "spans": {},
+      "uiMaxMs": 1.826399999999694,
+      "uiMs": 3.4308515706935645,
+      "uploadMs": 0.0
+    }
+  },
+  "perspectiveCrop": null,
+  "rects": {
+    "canvas.0": [
+      44.0,
+      94.0,
+      1108.0,
+      876.0
+    ]
+  },
+  "scratch": {
+    "budgetBytes": 32156498125,
+    "dir": "E:\\Studio\\projects\\photocraft-contribution\\maintenance\\shared-host-admission\\frame14365-visual-pair\\capture-before-6049249055a5-d712ed49caee-inspect-schema-host-env-r1\\captures\\captured-content-active\\profile\\temp\\",
+    "evictions": 0,
+    "freeSpaceUnmeasured": false,
+    "lastError": null,
+    "liveTiles": 20,
+    "paused": false,
+    "reloads": 0,
+    "residentBytes": 4194304,
+    "scratchBytes": 0,
+    "sizeCapBytes": null,
+    "writtenBytes": 0
+  },
+  "session": {
+    "active": 0,
+    "background": [
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "documents": [
+      {
+        "dirty": true,
+        "height": 400,
+        "index": 0,
+        "name": "Untitled",
+        "path": null,
+        "revision": 13,
+        "width": 600
+      }
+    ],
+    "foreground": [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ],
+    "historyOptions": {
+      "allowNonLinearHistory": false,
+      "automaticallyCreateFirstSnapshot": true,
+      "automaticallyCreateNewSnapshotWhenSaving": false,
+      "makeLayerVisibilityChangesUndoable": true,
+      "showNewSnapshotDialogByDefault": false
+    }
+  },
+  "status": "",
+  "statusError": false,
+  "statusInfo": "dimensions",
+  "strokeOptionsOpen": false,
+  "taskBar": {
+    "at": null,
+    "enabled": true,
+    "offset": null,
+    "pinned": false,
+    "rect": null,
+    "visible": false
+  },
+  "textEdit": null,
+  "theme": "craft.artcraft",
+  "themeDark": true,
+  "tool": "Frame",
+  "toolOptions": {
+    "adjustment_brush_kind": "levels",
+    "adjustment_brush_overlay": false,
+    "adjustment_brush_subtract": false,
+    "anti_alias": true,
+    "arrow_concavity": 0.0,
+    "arrow_end": false,
+    "arrow_length": 10.0,
+    "arrow_start": false,
+    "arrow_width": 5.0,
+    "art_history_area": 50.0,
+    "art_history_style": "tightShort",
+    "art_history_tolerance": 0.0,
+    "bg_limits": "contiguous",
+    "bg_protect_fg": false,
+    "bg_sampling": "continuous",
+    "bg_tolerance": 50.0,
+    "bg_tolerance_control": "penPressure",
+    "brush_clear": false,
+    "bucket_blend_mode": "Normal",
+    "bucket_clear": false,
+    "bucket_fill_pattern": false,
+    "cam_color": 0.0,
+    "cam_mode": "move",
+    "cam_structure": 4.0,
+    "cam_transform_on_drop": true,
+    "clone_aligned": true,
+    "clone_sample": "current",
+    "contiguous": true,
+    "corner_radius": 0.0,
+    "cr_anti_alias": true,
+    "cr_limits": "contiguous",
+    "cr_mode": "color",
+    "cr_sampling": "continuous",
+    "cr_tolerance": 30.0,
+    "crop": {
+      "deletePixels": true,
+      "fill": "background",
+      "guide": "thirds",
+      "guideOrientation": 0,
+      "guideShow": "always",
+      "ratio": "free",
+      "ratioFields": [
+        0.0,
+        0.0
+      ],
+      "shield": {
+        "auto_adjust": true,
+        "auto_center_preview": true,
+        "classic_mode": false,
+        "color": "matchCanvas",
+        "custom_color": [
+          0,
+          0,
+          0
+        ],
+        "enabled": true,
+        "opacity": 75.0,
+        "show_cropped_area": true
+      },
+      "size": {
+        "height": null,
+        "resolution": "",
+        "resolutionUnit": "pixelsPerInch",
+        "width": null
+      }
+    },
+    "curve_fit": 2.0,
+    "enhance_edge": false,
+    "erase_to_history": false,
+    "eraser_mode": "brush",
+    "exposure": 50.0,
+    "eyedropper": {
+      "showRing": true,
+      "size": "point",
+      "source": "all"
+    },
+    "feather": 0.0,
+    "fill_opacity": 100.0,
+    "finger_painting": false,
+    "gradient_blend_mode": "Normal",
+    "gradient_classic": false,
+    "gradient_dither": true,
+    "gradient_reverse": false,
+    "gradient_style": "linear",
+    "hand_scroll_all": false,
+    "healing_replace": false,
+    "line_weight": 1.0,
+    "magic_eraser_opacity": 100.0,
+    "magnetic": {
+      "contrast": 10.0,
+      "frequency": 57.0,
+      "pressureWidth": false,
+      "width": 10.0
+    },
+    "marquee_height": 1.0,
+    "marquee_style": "normal",
+    "marquee_unit": "pixels",
+    "marquee_width": 1.0,
+    "mixer_combination": 0,
+    "move_auto_select": true,
+    "move_expand_group_on_click": true,
+    "move_show_hover_bounds": true,
+    "move_show_layers_hover_bounds": true,
+    "move_show_transform": false,
+    "move_target": "layer",
+    "object_finder": true,
+    "object_finder_mode": "Auto",
+    "object_hard_edge": true,
+    "object_subtract": true,
+    "patch_color": 0.0,
+    "patch_content_aware": false,
+    "patch_mode": "source",
+    "patch_structure": 4.0,
+    "path_options": {
+      "anchorSize": null,
+      "color": null,
+      "handles": "solid",
+      "rubberBand": false,
+      "thickness": null
+    },
+    "pattern_stamp_aligned": true,
+    "pattern_stamp_angle": 0.0,
+    "pattern_stamp_impressionist": false,
+    "pattern_stamp_scale": 100.0,
+    "pen_auto_add_delete": true,
+    "pen_path_op": "newLayer",
+    "pencil_auto_erase": false,
+    "pencil_clear": false,
+    "perspective_crop": {
+      "height": null,
+      "resolution": "",
+      "resolutionUnit": "pixelsPerInch",
+      "width": null
+    },
+    "perspective_crop_grid": true,
+    "polygon_corner_radius": 0.0,
+    "polygon_sides": 5,
+    "protect_detail": true,
+    "protect_tones": true,
+    "rect_constraint": "unconstrained",
+    "rect_fixed_height": 0.0,
+    "rect_fixed_width": 0.0,
+    "rect_from_center": false,
+    "rect_ratio_height": 1.0,
+    "rect_ratio_width": 1.0,
+    "red_eye_darken": 50.0,
+    "red_eye_pupil_size": 50.0,
+    "remove_after_each_stroke": true,
+    "remove_new_layer": false,
+    "sample_all": {
+      "blur": false,
+      "content_aware_move": false,
+      "magic_eraser": false,
+      "magic_wand": false,
+      "object_selection": false,
+      "paint_bucket": false,
+      "patch": true,
+      "quick_selection": false,
+      "remove": false,
+      "sharpen": false,
+      "smudge": false,
+      "spot_healing": false
+    },
+    "shape_fill": true,
+    "shape_fill_gradient": null,
+    "shape_mode": "shape",
+    "shape_path_op": "newLayer",
+    "shape_stroke": {
+      "align": "Center",
+      "cap": "Butt",
+      "dash_offset": 0.0,
+      "dashes": [],
+      "join": "Miter",
+      "miter_limit": 100.0,
+      "opacity": 1.0
+    },
+    "shape_stroke_gradient": null,
+    "slice_height": 1.0,
+    "slice_style": "normal",
+    "slice_width": 1.0,
+    "smudge_mode": "Normal",
+    "sponge_flow": 50.0,
+    "sponge_mode": "desaturate",
+    "spot_type": "contentAware",
+    "star_points": 5,
+    "strength": 50.0,
+    "stroke_width": 0.0,
+    "tolerance": 32.0,
+    "tone_range": "midtones",
+    "transform": {
+      "aspectLinked": true,
+      "interpolation": null,
+      "legacy": false,
+      "relativePosition": false,
+      "showReferencePoint": false,
+      "sizeUnit": null
+    },
+    "type_aa": "sharp",
+    "type_align": "left",
+    "type_direction": "auto",
+    "type_font": "Inter",
+    "type_size": 50.0,
+    "type_style": "Regular",
+    "type_style_defaults": {},
+    "useAlignedRendering": true,
+    "vector_mode": "path",
+    "vibrance": true,
+    "zoom_in": true,
+    "zoom_scrubby": true
+  },
+  "typeBoxOverflow": false,
+  "typeTransform": null,
+  "updates": {
+    "currentVersion": "0.23.1",
+    "status": null,
+    "supported": true
+  },
+  "updatesOpen": false,
+  "view": {
+    "extras": true,
+    "flip_horizontal": false,
+    "guide_layout": {
+      "centerColumns": false,
+      "clearExisting": false,
+      "columns": 8,
+      "gutter": 20,
+      "margin": 0,
+      "rowGutter": 0,
+      "rows": 0
+    },
+    "language_features": "defaultFeatures",
+    "middle_eastern_composer": false,
+    "pattern_preview": false,
+    "pixel_art_preview": false,
+    "pixel_aspect": "square",
+    "pixel_aspect_correction": true,
+    "screen_mode": "standard",
+    "show": {
+      "artboard_guides": true,
+      "brush_preview": true,
+      "canvas_guides": true,
+      "count": true,
+      "edit_pins": true,
+      "layer_edges": false,
+      "mesh": false,
+      "notes": true,
+      "pixel_grid": true,
+      "selection_edges": true,
+      "slices": true,
+      "smart_guides": true,
+      "target_path": true
+    },
+    "snap_to": {
+      "document_bounds": true,
+      "grid": true,
+      "guides": true,
+      "layers": true,
+      "slices": true
+    },
+    "tile_grid": false
+  },
+  "views": [
+    {
+      "center": [
+        300.0,
+        200.0
+      ],
+      "doc_size": [
+        600,
+        400
+      ],
+      "rotation": 0.0,
+      "zoom": 1.0
+    }
+  ],
+  "window": {
+    "height": 900.0,
+    "pixelsPerPoint": 1.0,
+    "width": 1440.0
+  },
+  "windows": []
+}
