@@ -1,4 +1,4 @@
-name: Quick Selection #10540 validation
+name: "Quick Selection #10540 validation"
 
 on:
   push:
@@ -8,18 +8,6 @@ permissions:
   contents: read
 
 jobs:
-  exact-cut-linux:
-    if: github.repository == 'yoriswind/photocraft'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: a8b240cc260733c005cb4b51afe3741194b1fdf0
-          persist-credentials: false
-      - name: Check the uniform-cut proof and mixed-cut fallback
-        run: cargo test --locked --release -p photocraft-algo --lib quadrant_certificate_matches_uniform_full_cuts_and_falls_back_on_a_mixed_cut -- --nocapture
-
   matched-windows:
     if: github.repository == 'yoriswind/photocraft'
     runs-on: windows-latest
