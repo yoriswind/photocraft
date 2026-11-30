@@ -20,7 +20,7 @@ index 87e4b5ac3..6055ac962 100644
  
  /// [`quick_select`] with explicit model constants.
 diff --git a/crates/algo/src/segment/quick_ramp_tests.rs b/crates/algo/src/segment/quick_ramp_tests.rs
-index 5910107ac..39d7e7266 100644
+index 5910107ac..9573f7a66 100644
 --- a/crates/algo/src/segment/quick_ramp_tests.rs
 +++ b/crates/algo/src/segment/quick_ramp_tests.rs
 @@ -146,6 +146,42 @@ fn a_click_on_red_1_selects_red_1_alone() {
@@ -49,10 +49,10 @@ index 5910107ac..39d7e7266 100644
 +    }
 +
 +    let layer = Layer { composite: false };
-+    let points = [(200.0, 175.0)];
++    let points = [(120.0, 400.0)];
 +    let size = 30.0;
 +    let (expected, needed) = quick_select_batched::<true>(&CutSampler(&layer), CANVAS, &points, size, &Tuning::default(), super::SPECULATE).unwrap();
-+    assert!(needed > 1, "the selected rectangle reaches the first window's edge");
++    assert!(needed > 1, "the selected ramp reaches the first window's edge");
 +    let sampler = CountWindows { source: CutSampler(&layer), sampled: AtomicUsize::new(0) };
 +    let preview = quick_select_cancellable(&sampler, CANVAS, &points, size, &|| false).unwrap();
 +    assert_eq!((preview.bbox, preview.mask), (expected.bbox, expected.mask));

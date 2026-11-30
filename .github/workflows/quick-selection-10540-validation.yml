@@ -27,10 +27,10 @@ jobs:
         run: |
           set -euo pipefail
           patch="$GITHUB_WORKSPACE/scripts/quick-selection-10540/preview-order.patch"
-          echo "83ec98ac97e2198b6b8c1c2899c3db1f8eab135d5ecf189a14c7f8634b7f27b4  $patch" | sha256sum -c -
+          echo "7984fc26040c9575ab636cb0ad8badd0df246eba12bce5fac711ce0835ead6a4  $patch" | sha256sum -c -
           git worktree add --detach "$RUNNER_TEMP/quick10540-preview-order" 7d66a0014c93ffa771c9a71223e619be86718758
           cd "$RUNNER_TEMP/quick10540-preview-order"
           git apply --index "$patch"
-          test "$(git write-tree)" = '71d2dc1fe6a83bd596d108ce7983d8cabebe2f0c'
+          test "$(git write-tree)" = '92240e62a7d3289b1d37fd93dafd481ee7be736a'
           git diff --cached --check
           cargo test --locked --release -p photocraft-algo --lib 'segment::quick::'
