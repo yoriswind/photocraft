@@ -1,0 +1,78 @@
+name: PhotoCraft hosted PR archive cache pilot arm
+
+on:
+  workflow_call:
+    inputs:
+      arm:
+        type: string
+        required: true
+      save-cache:
+        type: boolean
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  archive:
+    if: github.repository == 'yoriswind/photocraft'
+    name: ${{ inputs.arm }} archive producer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_NET_RETRY: "10"
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: "1"
+      BASELINE: 95b410669450b72a642e2f3e6f5df1bae357a8ce
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 95b410669450b72a642e2f3e6f5df1bae357a8ce
+          persist-credentials: false
+
+      - name: Verify source and runner identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BASELINE"
+          printf 'pilot_source=%s\npilot_image=%s\npilot_image_version=%s\n' "$BASELINE" "$ImageOS" "$ImageVersion"
+          lscpu | grep -E '^(Architecture|CPU\(s\)|Model name):'
+
+      - name: Restore isolated hosted dependency cache and prepare the gate
+        uses: storytold/craft-common-actions/actions/gate-setup@5d43103cf70388a3809a9ca2df127850a0df2eea
+        with:
+          craft-fonts-ref: cc9269cd8d8258785dac603fba3122e5d2556795
+          packages: >-
+            libxkbcommon-dev libwayland-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev
+            libgtk-3-dev mesa-vulkan-drivers libvulkan1
+          dev-debug: "0"
+          targets: wasm32-unknown-unknown
+          tools: cargo-nextest@0.9.150
+          cache-version: pilot-hosted-pr-deps-${{ github.run_id }}-${{ github.run_attempt }}
+          cache-job: gate
+          cache-save: ${{ inputs.save-cache }}
+          cache-workspace-crates: "false"
+          sccache: "false"
+          env: |
+            PHOTOCRAFT_FULL_SWEEP=0
+            PHOTOCRAFT_NO_PRINT=1
+            LPDEST=photocraft-no-such-printer
+            CARGO_PROFILE_TEST_STRIP=symbols
+            PHOTOCRAFT_CORPUS_TESTS=1
+
+      - name: Build the ordinary four-shard Linux archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          export NEXTEST_ARCHIVE_DIR="$RUNNER_TEMP/gate-archives"
+          export NEXTEST_ARCHIVE_NAME=nextest-archive.tar.zst
+          export GATE_SHARDS=4
+          rustc -vV
+          cargo nextest --version
+          /usr/bin/time -f 'pilot_archive_elapsed_seconds=%e' cargo xtask-gate archive --gpu-shard
+          for shard in 1 2 3 4; do
+            test -s "$NEXTEST_ARCHIVE_DIR/$shard/$NEXTEST_ARCHIVE_NAME"
+          done
+          sha256sum target/gate-shards.json
+          git diff --exit-code -- Cargo.lock

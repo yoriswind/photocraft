@@ -1,0 +1,24 @@
+name: PhotoCraft hosted PR archive cache pilot
+
+on:
+  push:
+    branches: [codex/validate-photocraft-hosted-pr-cache-20261130]
+
+permissions:
+  contents: read
+
+jobs:
+  cold:
+    if: github.repository == 'yoriswind/photocraft'
+    uses: ./.github/workflows/hosted-pr-cache-pilot-arm.yml
+    with:
+      arm: cold
+      save-cache: true
+
+  warm:
+    if: github.repository == 'yoriswind/photocraft'
+    needs: cold
+    uses: ./.github/workflows/hosted-pr-cache-pilot-arm.yml
+    with:
+      arm: warm
+      save-cache: false
