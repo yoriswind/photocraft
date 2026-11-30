@@ -126,6 +126,37 @@ fn a_layer_mask_opens_on_the_mask() {
     assert_eq!(selected(&mut app), 400, "the mask is what is shown");
 }
 
+#[test]
+fn targeted_mask_edits_survive_quality_change_undo_and_redo() {
+    let mut app = app_sized(3600, 120);
+    app.session.execute("layer.new.layer", json!({})).unwrap();
+    app.session.execute("select.rect", json!({"x": 90, "y": 30, "width": 60, "height": 60})).unwrap();
+    app.session.execute("layer.layerMask.revealSelection", json!({})).unwrap();
+    app.session.execute("select.rect", json!({"x": 2700, "y": 30, "width": 3, "height": 3})).unwrap();
+    app.ui.mask_target = true;
+    open(&mut app).unwrap();
+    assert_eq!(selected(&mut app), 400);
+    ui(&mut app, json!({"tool": "brush", "size": 1}));
+    ui(&mut app, json!({"stroke": {"points": [[1801.5, 31.5]]}}));
+    assert_eq!(selected(&mut app), 401);
+    ui(&mut app, json!({"highQuality": true}));
+    assert_eq!(selected(&mut app), 3601);
+    ui(&mut app, json!({"undo": true}));
+    assert_eq!(selected(&mut app), 3600);
+    ui(&mut app, json!({"highQuality": false}));
+    assert_eq!(selected(&mut app), 400);
+    ui(&mut app, json!({"redo": true}));
+    assert_eq!(selected(&mut app), 401);
+    let steps = app.session.active().unwrap().history.past_len();
+    ui(&mut app, json!({"commit": true}));
+    let st = app.session.active().unwrap();
+    assert_eq!(st.history.past_len(), steps + 1);
+    assert!(st.doc.selection.is_none());
+    let mask = &st.doc.layer(st.active_layer.unwrap()).unwrap().mask.as_ref().unwrap().surface;
+    assert!(mask.sample_channel(1801, 31, 0) >= 0.5);
+    assert!(mask.sample_channel(2700, 30, 0) < 0.5);
+}
+
 /// OK runs `select.refineEdge` with the edits, strokes and settings: one history step, the same
 /// result as the command with those params, and the workspace closes.
 #[test]
@@ -194,7 +225,7 @@ fn reduced_selection_keeps_thin_edits_and_sparse_default_coverage() {
     let format = photocraft_color::PixelFormat::GRAY8;
     let mut thin = Surface::new(format);
     thin.write_pixel(129, 132, &[1.0]);
-    let reduced = reduced_selection(&thin, Rect::new(0, 0, 350, 380), 4).unwrap();
+    let reduced = reduced_selection(&thin, Rect::new(0, 0, 350, 380), 4, || false).unwrap();
     assert_eq!(reduced.sample_channel(32, 33, 0), 1.0);
     assert_eq!(reduced.sample_channel(31, 33, 0), 0.0);
     assert_eq!(selected_pixels(Some(&reduced), Rect::new(0, 0, 88, 95)), 1);
@@ -202,11 +233,36 @@ fn reduced_selection_keeps_thin_edits_and_sparse_default_coverage() {
     let mut sparse = Surface::with_default(format, &[1.0]);
     sparse.fill_rect(Rect::new(0, 0, 5, 5), &[0.0]);
     sparse.write_pixel(8, 1, &[0.0]);
-    let reduced = reduced_selection(&sparse, Rect::new(0, 0, 6401, 5), 5).unwrap();
+    let reduced = reduced_selection(&sparse, Rect::new(0, 0, 6401, 5), 5, || false).unwrap();
     assert_eq!(reduced.sample_channel(0, 0, 0), 0.0);
     assert_eq!(reduced.sample_channel(1, 0, 0), 1.0);
     assert_eq!(reduced.sample_channel(1280, 0, 0), 1.0);
     assert_eq!(selected_pixels(Some(&reduced), Rect::new(0, 0, 1281, 1)), 1280);
+}
+
+#[test]
+fn preview_cache_keeps_adjacent_inverts_together() {
+    let mut app = app_sized_depth(3300, 60, 16);
+    let (x, y) = (41, 21);
+    let format = photocraft_color::PixelFormat { sample: photocraft_color::SampleType::U16, ..photocraft_color::PixelFormat::GRAY8 };
+    let mut original = Surface::new(format);
+    original.write_pixel(x, y, &[0.4135]);
+    let exact = original.sample_channel(x, y, 0);
+    app.session
+        .edit("soft selection", |doc, _| {
+            doc.selection = Some(original);
+            Ok(())
+        })
+        .unwrap();
+    open(&mut app).unwrap();
+    ui(&mut app, json!({"invert": true}));
+    selected(&mut app);
+    assert_eq!(cached_edits(&app), Some(1));
+    ui(&mut app, json!({"invert": true, "highQuality": true}));
+    selected(&mut app);
+    let cache = lock(&src(&app).shared.cache);
+    let base = cache.as_ref().unwrap().base.base.as_ref().unwrap();
+    assert_eq!(base.sample_channel(x, y, 0).to_bits(), exact.to_bits());
 }
 
 #[test]
@@ -254,8 +310,19 @@ fn check_quick_selection_preview_coverage(depth: u32) {
         assert!(mismatch.is_none(), "{depth}-bit mask differs at pixel {mismatch:?}");
     };
     assert_coverage(&high, committed, doc.bounds());
-    let expected = reduced_selection(committed, doc.bounds(), 3).unwrap();
-    assert_coverage(&low, &expected, Rect::new(0, 0, 1200, 200));
+    let high = photocraft_algo::selection::mask_from_surface(Some(committed), doc.bounds());
+    let low = photocraft_algo::selection::mask_from_surface(Some(&low), Rect::new(0, 0, 1200, 200));
+    for y in 0..200 {
+        for x in 0..1200 {
+            let mut expected = 0.0f32;
+            for dy in 0..3 {
+                for dx in 0..3 {
+                    expected = expected.max(high[(y * 3 + dy) * 3600 + x * 3 + dx]);
+                }
+            }
+            assert_eq!(low[y * 1200 + x].to_bits(), expected.to_bits(), "{depth}-bit preview at ({x},{y})");
+        }
+    }
 }
 
 /// Queues one pointer event and runs frames, so the tool host delivers it to the workspace's canvas.
@@ -283,6 +350,40 @@ fn real_time_refinement_previews_the_stroke_being_drawn() {
         assert_eq!(recorded(&app).0, 1);
         assert_eq!(last_request(&app).unwrap().session.edits.len(), 1, "the released stroke is in the request");
     }
+}
+
+#[test]
+fn changing_preview_quality_during_a_real_time_stroke_preserves_the_pending_edit() {
+    let mut app = app_sized(3600, 120);
+    open(&mut app).unwrap();
+    ui(&mut app, json!({"view": "marchingAnts", "realTime": true, "tool": "brush", "size": 18}));
+    selected(&mut app);
+    pointer(&mut app, json!({"kind": "down", "x": 1700, "y": 55, "pressure": 1.0}));
+    pointer(&mut app, json!({"kind": "move", "x": 1800, "y": 55, "pressure": 1.0}));
+    selected(&mut app);
+    assert_eq!(ants_k(&app), 3);
+    assert_eq!(recorded(&app).0, 0);
+    let low_request = last_request(&app).unwrap();
+    assert_eq!(low_request.session.edits.len(), 1);
+
+    ui(&mut app, json!({"highQuality": true}));
+    selected(&mut app);
+    let high_request = last_request(&app).unwrap();
+    assert_eq!(ants_k(&app), 1);
+    assert_eq!(recorded(&app).0, 0);
+    assert_eq!(serde_json::to_value(&high_request.session.edits).unwrap(), serde_json::to_value(&low_request.session.edits).unwrap());
+    pointer(&mut app, json!({"kind": "up", "x": 1800, "y": 55}));
+    selected(&mut app);
+    assert_eq!(recorded(&app).0, 1);
+    let drawn = Arc::clone(&lock(&src(&app).shared.ants.cell).as_ref().unwrap().0);
+    ui(&mut app, json!({"commit": true}));
+    let doc = &app.session.active().unwrap().doc;
+    let committed = doc.selection.as_ref().unwrap();
+    assert!(drawn.sample_channel(1750, 55, 0) > 0.5);
+    assert!(
+        photocraft_algo::selection::mask_from_surface(Some(&drawn), doc.bounds())
+            == photocraft_algo::selection::mask_from_surface(Some(committed), doc.bounds())
+    );
 }
 
 /// Opening again while the workspace is open keeps its work and says why.
