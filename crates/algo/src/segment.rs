@@ -285,6 +285,8 @@ pub fn contrast_beta(img: &RgbImage) -> f32 {
 pub const FREE: u8 = 0;
 pub const HARD_FG: u8 = 1;
 pub const HARD_BG: u8 = 2;
+/// A free cell outside a trial subgraph. Its incident edges are absent from that trial.
+const OMITTED: u8 = u8::MAX;
 
 /// Binary labelling of a grid by one min cut (Boykov & Jolly 2001):
 /// minimises `Σ D_p(l_p) + Σ_{p~q} [l_p ≠ l_q] γ e^{-β‖z_p−z_q‖²} / dist(p,q)` over the
@@ -312,7 +314,7 @@ pub fn grid_cut_cancellable(
     weight: impl Fn(f32) -> f32,
     cancel: &dyn Fn() -> bool,
 ) -> Option<Vec<bool>> {
-    grid_cut_impl::<true>(img, cost_fg, cost_bg, fixed, weight, cancel, false)
+    grid_cut_impl::<true, false>(img, cost_fg, cost_bg, fixed, weight, cancel, false)
 }
 
 /// [`grid_cut_cancellable`] solved with Boykov–Kolmogorov instead of push/relabel: faster when
@@ -326,17 +328,17 @@ pub fn grid_cut_bk_cancellable(
     weight: impl Fn(f32) -> f32,
     cancel: &dyn Fn() -> bool,
 ) -> Option<Vec<bool>> {
-    grid_cut_impl::<true>(img, cost_fg, cost_bg, fixed, weight, cancel, true)
+    grid_cut_impl::<true, false>(img, cost_fg, cost_bg, fixed, weight, cancel, true)
 }
 
 mod edge_starts;
 
 // The const parameter also runs the previous full scan in before/after workflow tests.
 fn grid_cut_weighted<const OPTIMIZED: bool>(img: &RgbImage, cost_fg: &[f32], cost_bg: &[f32], fixed: &[u8], weight: impl Fn(f32) -> f32) -> Vec<bool> {
-    grid_cut_impl::<OPTIMIZED>(img, cost_fg, cost_bg, fixed, weight, &|| false, false).unwrap_or_default()
+    grid_cut_impl::<OPTIMIZED, false>(img, cost_fg, cost_bg, fixed, weight, &|| false, false).unwrap_or_default()
 }
 
-fn grid_cut_impl<const OPTIMIZED: bool>(
+fn grid_cut_impl<const OPTIMIZED: bool, const OMIT_EDGES: bool>(
     img: &RgbImage,
     cost_fg: &[f32],
     cost_bg: &[f32],
@@ -384,7 +386,7 @@ fn grid_cut_impl<const OPTIMIZED: bool>(
                 continue;
             }
             let j = (ny as usize) * img.w + nx as usize;
-            if OPTIMIZED && idx[i] == u32::MAX && idx[j] == u32::MAX {
+            if (OMIT_EDGES && (fixed[i] == OMITTED || fixed[j] == OMITTED)) || (OPTIMIZED && idx[i] == u32::MAX && idx[j] == u32::MAX) {
                 continue;
             }
             let wt = weight(d2(a, img.px[j])) / len;

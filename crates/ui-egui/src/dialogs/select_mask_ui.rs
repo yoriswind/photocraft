@@ -51,10 +51,9 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The selection after the first `edits` (document coordinates) on the copy reduced by `k`.
+/// The full-resolution selection after the first `edits`, reusable across preview qualities.
 #[derive(Clone)]
 struct BaseCache {
-    k: u32,
     /// The document revision the base was computed from.
     revision: u64,
     edits: Vec<Value>,
@@ -65,6 +64,7 @@ struct BaseCache {
 #[derive(Clone)]
 struct Cache {
     base: BaseCache,
+    k: u32,
     proxy: Arc<Document>,
 }
 
@@ -417,33 +417,6 @@ fn run_held_ok(app: &mut PhotocraftApp, id: DialogId) {
     }
 }
 
-/// `e` (document coordinates) on the copy reduced by `k`: points, sizes and rectangles scale by
-/// `1 / k`.
-fn scale_edit(e: &Value, k: u32) -> Value {
-    let k = f64::from(k.max(1));
-    let mut e = e.clone();
-    let Some(o) = e.as_object_mut() else { return e };
-    let scale = |v: &mut Value| {
-        if let Some(n) = v.as_f64() {
-            *v = json!(n / k);
-        }
-    };
-    if let Some(pts) = o.get_mut("points").and_then(Value::as_array_mut) {
-        for p in pts.iter_mut().filter_map(Value::as_array_mut) {
-            p.iter_mut().for_each(scale);
-        }
-    }
-    for key in ["point", "rect"] {
-        if let Some(a) = o.get_mut(key).and_then(Value::as_array_mut) {
-            a.iter_mut().for_each(scale);
-        }
-    }
-    if let Some(size) = o.get("size").and_then(Value::as_f64) {
-        o.insert("size".into(), json!((size / k).max(1.0)));
-    }
-    e
-}
-
 /// Count selected pixels without allocating a canvas-sized mask. Missing tiles use the surface's
 /// default value, including an inverted selection whose default is selected.
 fn selected_pixels(selection: Option<&Surface>, area: Rect) -> usize {
@@ -494,6 +467,65 @@ fn with_engine_cancel<T>(_cancel: &Cancel, run: impl FnOnce(&JobCtx) -> T) -> T 
     run(&JobCtx::new())
 }
 
+/// Reduce coverage by its maximum in each proxy pixel so thin edits remain visible.
+/// A zero-default selection can restrict the work to the blocks touched by stored tiles.
+fn reduced_selection(surface: &Surface, canvas: Rect, k: u32, cancelled: impl Fn() -> bool) -> Result<Surface, String> {
+    if k <= 1 {
+        return Ok(surface.clone());
+    }
+    let default = surface.default_pixel();
+    let outside = default.first().copied().unwrap_or(0.0).clamp(0.0, 1.0);
+    let mut out = Surface::with_default(surface.format(), &default);
+    let area = if outside > 0.0 { canvas } else { surface.tile_bounds().intersect(&canvas) };
+    if area.is_empty() {
+        return Ok(out);
+    }
+    let bounds = Rect::new(
+        ((area.x0 - canvas.x0) as u32 / k) as i32,
+        ((area.y0 - canvas.y0) as u32 / k) as i32,
+        ((area.x1 - canvas.x0) as u32).div_ceil(k) as i32,
+        ((area.y1 - canvas.y0) as u32).div_ceil(k) as i32,
+    );
+    let (w, h) = (bounds.width() as usize, bounds.height() as usize);
+    let len = w.checked_mul(h).filter(|&n| n <= PROXY_SIDE * PROXY_SIDE).ok_or("selection preview is too large")?;
+    let mut coverage = vec![0.0_f32; len];
+    // A nonzero default contributes wherever a block includes pixels outside stored tiles.
+    let mut stored = if outside > 0.0 { vec![0_u64; len] } else { Vec::new() };
+    for (coord, _) in surface.tiles() {
+        if cancelled() {
+            return Err(CANCELLED.into());
+        }
+        let tile = coord.rect().intersect(&canvas);
+        if tile.is_empty() {
+            continue;
+        }
+        let values = photocraft_algo::selection::mask_from_surface(Some(surface), tile);
+        for (y, row) in values.chunks_exact(tile.width() as usize).enumerate() {
+            let oy = ((tile.y0 - canvas.y0) as u32 + y as u32) / k - bounds.y0 as u32;
+            for (x, value) in row.iter().enumerate() {
+                let ox = ((tile.x0 - canvas.x0) as u32 + x as u32) / k - bounds.x0 as u32;
+                let i = oy as usize * w + ox as usize;
+                coverage[i] = coverage[i].max(*value);
+                if let Some(n) = stored.get_mut(i) {
+                    *n += 1;
+                }
+            }
+        }
+    }
+    for (i, count) in stored.into_iter().enumerate() {
+        let (x, y) = ((i % w) as u64, (i / w) as u64);
+        let k = u64::from(k);
+        let width = u64::from(canvas.width()).saturating_sub(x * k).min(k);
+        let height = u64::from(canvas.height()).saturating_sub(y * k).min(k);
+        if count < width * height {
+            coverage[i] = coverage[i].max(outside);
+        }
+    }
+    out.write_region(bounds, &coverage);
+    out.prune();
+    Ok(out)
+}
+
 /// The preview of `job`: the edits applied (from where the cache left off), the edge refined and the result shown as
 /// the recipe says.
 fn compute(job: Job, cancel: &Cancel) -> Result<Computed, String> {
@@ -501,34 +533,46 @@ fn compute(job: Job, cancel: &Cancel) -> Result<Computed, String> {
         return Err(CANCELLED.into());
     }
     let k = job.k.max(1);
-    let proxy = match job.cache.as_ref().filter(|c| c.base.k == k && c.base.revision == job.revision) {
+    let proxy = match job.cache.as_ref().filter(|c| c.k == k && c.base.revision == job.revision) {
         Some(c) => Arc::clone(&c.proxy),
         None => Arc::new(crate::proxy::proxy_document(&job.doc, k)),
     };
     let mut doc = (*proxy).clone();
-    let layer = job.layer.filter(|id| doc.layer(*id).is_some());
+    let layer = job.layer.filter(|id| job.doc.layer(*id).is_some());
     let mut params = job.params;
     let start = || {
-        let mask = layer.and_then(|id| doc.layer(id)).and_then(|l| l.mask.as_ref()).map(|m| m.surface.clone());
-        if job.target_mask { mask.or_else(|| doc.selection.clone()) } else { doc.selection.clone().or(mask) }
+        let mask = layer.and_then(|id| job.doc.layer(id)).and_then(|l| l.mask.as_ref()).map(|m| m.surface.clone());
+        if job.target_mask { mask.or_else(|| job.doc.selection.clone()) } else { job.doc.selection.clone().or(mask) }
     };
-    let scaled = |list: &[Value]| -> Result<Vec<select_mask_edits::SelectionEdit>, String> {
-        let list: Vec<Value> = list.iter().map(|e| scale_edit(e, k)).collect();
-        select_mask_edits::parse(&json!({ "edits": list })).map_err(|e| e.to_string())
-    };
-    // With no edits yet, the selection Select and Mask starts from is where the first one starts.
-    let mut base_cache = BaseCache { k, revision: job.revision, edits: Vec::new(), base: start() };
+    let mut base_cache = BaseCache { revision: job.revision, edits: Vec::new(), base: None };
     if !job.edits.is_empty() {
+        let edits = select_mask_edits::parse(&json!({ "edits": job.edits })).map_err(|e| e.to_string())?;
+        select_mask_edits::check_size(&edits, job.doc.bounds()).map_err(|e| e.to_string())?;
         // The selection after the edits already applied, when they still lead the list.
-        let (from, done) = match job.cache.map(|c| c.base).filter(|c| c.k == k && c.revision == job.revision && job.edits.starts_with(&c.edits)) {
+        let reusable = job.cache.map(|c| c.base).filter(|c| {
+            let done = c.edits.len();
+            let invert = &select_mask_edits::SelectionEdit::Invert;
+            // Keep adjacent Inverts in the same apply call so a cancelling pair never
+            // converts the original mask to Gray8 before restoring it.
+            let splits_inverts = done.checked_sub(1).and_then(|last| edits.get(last)) == Some(invert) && edits.get(done) == Some(invert);
+            !c.edits.is_empty() && !splits_inverts && c.revision == job.revision && job.edits.starts_with(&c.edits)
+        });
+        let (from, done) = match reusable {
             Some(c) => (c.base, c.edits.len()),
             None => (start(), 0),
         };
-        let rest = scaled(job.edits.get(done..).unwrap_or_default())?;
-        let base = select_mask_edits::apply(&doc, layer, from, &rest);
-        base_cache = BaseCache { k, revision: job.revision, edits: job.edits.clone(), base: base.clone() };
+        let base = select_mask_edits::apply_cancellable(&job.doc, layer, from, &edits[done..], &|| cancel.is_cancelled()).ok_or(CANCELLED)?;
         // Nothing selected is an empty selection, not "use the layer mask".
-        doc.selection = Some(base.unwrap_or_else(|| Surface::new(photocraft_color::PixelFormat::GRAY8)));
+        doc.selection = Some(match &base {
+            Some(selection) => reduced_selection(selection, job.doc.bounds(), k, || cancel.is_cancelled())?,
+            None => Surface::new(photocraft_color::PixelFormat::GRAY8),
+        });
+        // Keep full-size cache storage within the existing selection-edit tile budget.
+        // Oversized results are shown exactly and recomputed if the next preview needs them.
+        let limit = photocraft_raster::stored_tiles_bytes(photocraft_algo::selection::MAX_PAINTED_TILES as u64, &photocraft_color::PixelFormat::GRAY8);
+        if base.as_ref().is_none_or(|mask| photocraft_raster::stored_tiles_bytes(mask.tile_count() as u64, &mask.format()) <= limit) {
+            base_cache = BaseCache { revision: job.revision, edits: job.edits, base };
+        }
         if let Some(o) = params.as_object_mut() {
             o.remove("target");
         }
@@ -538,7 +582,7 @@ fn compute(job: Job, cancel: &Cancel) -> Result<Computed, String> {
         return Err(CANCELLED.into());
     }
     let shown = shown.ok_or("the preview failed")?;
-    Ok(Computed { shown, cache: Cache { base: base_cache, proxy } })
+    Ok(Computed { shown, cache: Cache { base: base_cache, k, proxy } })
 }
 
 #[cfg(test)]
