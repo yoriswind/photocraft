@@ -1,4 +1,4 @@
-name: "Quick Selection #10540 matched Windows phase diagnostic"
+name: "Quick Selection #10540 speculative window measurement"
 
 on:
   push:
@@ -8,14 +8,11 @@ permissions:
   contents: read
 
 jobs:
-  matched-windows:
+  matched-speculation:
     if: github.repository == 'yoriswind/photocraft'
-    runs-on: windows-latest
-    timeout-minutes: 60
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     env:
-      PHOTOCRAFT_NO_PRINT: "1"
-      CARGO_TARGET_DIR: D:\q10540
-      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
       CARGO_TERM_COLOR: never
       CARGO_PROFILE_RELEASE_OPT_LEVEL: "3"
       CARGO_PROFILE_RELEASE_LTO: "off"
@@ -26,6 +23,5 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Compare the exact preview arms and report their phase costs
-        shell: pwsh
-        run: ./scripts/quick-selection-10540/compare.ps1
+      - name: Measure one versus four windows with identical masks
+        run: python3 scripts/quick-selection-10540/speculation.py

@@ -1,0 +1,73 @@
+diff --git a/crates/algo/src/segment/quick_ramp_tests.rs b/crates/algo/src/segment/quick_ramp_tests.rs
+index 5910107ac76cff05505217eed901cac53d529dec..f82518cc0dfad82a879fc77bb26c4913a1d369af 100644
+--- a/crates/algo/src/segment/quick_ramp_tests.rs
++++ b/crates/algo/src/segment/quick_ramp_tests.rs
+@@ -10,0 +11,68 @@ use crate::segment::{Region, Sampler};
++#[cfg(not(target_arch = "wasm32"))]
++#[test]
++#[ignore = "run as a matched release solver comparison"]
++fn retained_quick_selection_with_and_without_speculative_windows() {
++    use super::{SPECULATE, Tuning, quick_select_batched};
++    use crate::segment::{RgbImage, SurfaceSampler};
++    use photocraft_color::PixelFormat;
++    use photocraft_raster::Surface;
++    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
++    use std::time::Instant;
++
++    struct Sampling<'a> {
++        source: SurfaceSampler<'a>,
++        windows: AtomicU64,
++        document_pixels: AtomicU64,
++    }
++
++    impl Sampler for Sampling<'_> {
++        fn rgba(&self, rect: Rect) -> Vec<[f32; 4]> {
++            self.source.rgba(rect)
++        }
++
++        fn rgb_scaled(&self, rect: Rect, step: usize) -> RgbImage {
++            let rgb = self.source.rgb_scaled(rect, step);
++            self.windows.fetch_add(1, Relaxed);
++            self.document_pixels.fetch_add(u64::from(rect.width()) * u64::from(rect.height()), Relaxed);
++            rgb
++        }
++    }
++
++    let canvas = Rect::new(0, 0, 6000, 4000);
++    let tuning = Tuning::default();
++    let run = |case: &str, surface: &Surface, points: &[(f32, f32)], size: f32| {
++        let mut expected = None;
++        let order = [SPECULATE, 1].into_iter().chain([SPECULATE, 1, 1, SPECULATE].into_iter().cycle().take(12));
++        for (sample, windows_in_flight) in order.enumerate() {
++            let sampler = Sampling { source: SurfaceSampler(surface), windows: AtomicU64::new(0), document_pixels: AtomicU64::new(0) };
++            let start = Instant::now();
++            let (region, windows_considered) = quick_select_batched::<true>(&sampler, canvas, points, size, &tuning, windows_in_flight).unwrap();
++            let elapsed = start.elapsed();
++            if let Some((bounds, mask)) = &expected {
++                assert_eq!(&region.bbox, bounds, "{case} sample {sample} bounding rectangle");
++                assert_eq!(&region.mask, mask, "{case} sample {sample} exact coverage");
++            } else {
++                assert!(region.mask.iter().any(|&v| v != 0));
++                expected = Some((region.bbox, region.mask));
++            }
++            println!(
++                "quick10540_speculation case={case} sample={sample} warmup={} batch={windows_in_flight} elapsed_ns={} considered={windows_considered} completed_windows={} document_pixels={}",
++                sample < 2,
++                elapsed.as_nanos(),
++                sampler.windows.load(Relaxed),
++                sampler.document_pixels.load(Relaxed)
++            );
++        }
++    };
++
++    let mut flat = Surface::new(PixelFormat::RGBA8);
++    flat.fill_rect(Rect::new(0, 0, 3000, 4000), &[0.85, 0.55, 0.25, 1.0]);
++    flat.fill_rect(Rect::new(3000, 0, 6000, 4000), &[0.15, 0.35, 0.75, 1.0]);
++    run("matched_flat_24mp", &flat, &[(4500.0, 2000.0), (4875.0, 2000.0)], 30.0);
++    drop(flat);
++
++    let mut contrast = Surface::with_default(PixelFormat::RGBA8, &[0.0, 0.0, 0.0, 1.0]);
++    contrast.fill_rect(Rect::new(2984, 1984, 3016, 2016), &[1.0, 1.0, 1.0, 1.0]);
++    run("contrast_click_24mp", &contrast, &[(3000.0, 2000.0)], 6.0);
++}
++
