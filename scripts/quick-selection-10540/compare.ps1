@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot)
 $paths = @{
     baseline = '0ec46b1409f0459b6b935d4e656fc331ae5de143'
-    candidate = 'ae245209bf18635465e766f257381ef22837a198'
+    candidate = 'a8b240cc260733c005cb4b51afe3741194b1fdf0'
 }
 $uiTestFile = 'crates/ui-egui/src/dialogs/select_mask_ui/tests.rs'
 $testPrefix = 'dialogs::select_mask_ui::tests::'
@@ -36,7 +36,7 @@ foreach ($variant in 'baseline', 'candidate') {
         rustc -vV
         CheckExit 'Read toolchain'
         if ($variant -eq 'candidate') {
-            cargo test --locked --release -p photocraft-algo --lib quadrant_certificate_matches_the_full_cut_and_refuses_more_foreground -- --nocapture
+            cargo test --locked --release -p photocraft-algo --lib quadrant_certificate_matches_uniform_full_cuts_and_falls_back_on_a_mixed_cut -- --nocapture
             CheckExit 'Quadrant parity and fallback'
         }
         $rows = @(& cargo test --locked --release -p photocraft-ui-egui --lib --no-run --message-format=json-render-diagnostics)
@@ -54,6 +54,9 @@ foreach ($variant in 'baseline', 'candidate') {
         if ($variant -eq 'candidate') {
             foreach ($selector in 'reduced_selection_keeps_thin_edits_and_sparse_default_coverage',
                 'quick_selection_at_both_preview_scales_matches_the_committed_mask',
+                'preview_cache_keeps_adjacent_inverts_together',
+                'targeted_mask_edits_survive_quality_change_undo_and_redo',
+                'changing_preview_quality_during_a_real_time_stroke_preserves_the_pending_edit',
                 'the_preview_reuses_the_edits_it_applied',
                 'real_time_refinement_previews_the_stroke_being_drawn') {
                 ExactTest $binary "$testPrefix$selector" | Out-Null
@@ -70,7 +73,7 @@ $order = 'baseline', 'candidate', 'baseline', 'candidate', 'candidate', 'baselin
 for ($i = 0; $i -lt $order.Count; $i++) {
     $variant = $order[$i]
     $out = ExactTest $binaries[$variant] "${testPrefix}quick_selection_low_preview_24mp_timing" -Ignored
-    $line = @($out | Where-Object { $_ -match '^quick10540 elapsed_ns=\d+ pixels=\d+$' })
+    $line = @($out | Where-Object { $_ -match '(?:^|\s)quick10540 elapsed_ns=\d+ pixels=\d+$' })
     if ($line.Count -ne 1) { throw "Expected one timing line for $variant" }
     $match = [regex]::Match($line[0], 'elapsed_ns=(\d+) pixels=(\d+)')
     $pixels = [long]$match.Groups[2].Value
