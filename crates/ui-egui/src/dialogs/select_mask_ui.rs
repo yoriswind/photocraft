@@ -544,8 +544,7 @@ fn compute(job: Job, cancel: &Cancel) -> Result<Computed, String> {
         let mask = layer.and_then(|id| job.doc.layer(id)).and_then(|l| l.mask.as_ref()).map(|m| m.surface.clone());
         if job.target_mask { mask.or_else(|| job.doc.selection.clone()) } else { job.doc.selection.clone().or(mask) }
     };
-    // With no edits yet, the selection Select and Mask starts from is where the first one starts.
-    let mut base_cache = BaseCache { revision: job.revision, edits: Vec::new(), base: start() };
+    let mut base_cache = BaseCache { revision: job.revision, edits: Vec::new(), base: None };
     if !job.edits.is_empty() {
         let edits = select_mask_edits::parse(&json!({ "edits": job.edits })).map_err(|e| e.to_string())?;
         select_mask_edits::check_size(&edits, job.doc.bounds()).map_err(|e| e.to_string())?;
@@ -556,7 +555,7 @@ fn compute(job: Job, cancel: &Cancel) -> Result<Computed, String> {
             // Keep adjacent Inverts in the same apply call so a cancelling pair never
             // converts the original mask to Gray8 before restoring it.
             let splits_inverts = done.checked_sub(1).and_then(|last| edits.get(last)) == Some(invert) && edits.get(done) == Some(invert);
-            !splits_inverts && c.revision == job.revision && job.edits.starts_with(&c.edits)
+            !c.edits.is_empty() && !splits_inverts && c.revision == job.revision && job.edits.starts_with(&c.edits)
         });
         let (from, done) = match reusable {
             Some(c) => (c.base, c.edits.len()),
@@ -568,7 +567,12 @@ fn compute(job: Job, cancel: &Cancel) -> Result<Computed, String> {
             Some(selection) => reduced_selection(selection, job.doc.bounds(), k, || cancel.is_cancelled())?,
             None => Surface::new(photocraft_color::PixelFormat::GRAY8),
         });
-        base_cache = BaseCache { revision: job.revision, edits: job.edits, base };
+        // Keep full-size cache storage within the existing selection-edit tile budget.
+        // Oversized results are shown exactly and recomputed if the next preview needs them.
+        let limit = photocraft_raster::stored_tiles_bytes(photocraft_algo::selection::MAX_PAINTED_TILES as u64, &photocraft_color::PixelFormat::GRAY8);
+        if base.as_ref().is_none_or(|mask| photocraft_raster::stored_tiles_bytes(mask.tile_count() as u64, &mask.format()) <= limit) {
+            base_cache = BaseCache { revision: job.revision, edits: job.edits, base };
+        }
         if let Some(o) = params.as_object_mut() {
             o.remove("target");
         }

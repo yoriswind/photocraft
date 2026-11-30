@@ -157,6 +157,35 @@ fn targeted_mask_edits_survive_quality_change_undo_and_redo() {
     assert!(mask.sample_channel(2700, 30, 0) < 0.5);
 }
 
+#[test]
+fn brush_replay_commits_the_same_full_selection_at_each_quality() {
+    let draw = |high_quality: bool, confirm: bool| {
+        let mut app = app_sized(3600, 120);
+        let before = app.session.active().unwrap();
+        let original = before.doc.selection.clone();
+        let steps = before.history.past_len();
+        open(&mut app).unwrap();
+        ui(&mut app, json!({"highQuality": high_quality, "tool": "brush", "size": 18}));
+        for points in [[[1700.0, 45.0], [1740.0, 45.0]], [[1790.0, 85.0], [1830.0, 85.0]]] {
+            ui(&mut app, json!({"stroke": {"points": points}}));
+            selected(&mut app);
+        }
+        let command = if confirm { json!({"commit": true}) } else { json!({"cancel": true}) };
+        ui(&mut app, command);
+        let active = app.session.active().unwrap();
+        assert_eq!(active.history.past_len(), steps + usize::from(confirm));
+        if !confirm {
+            assert_eq!(active.doc.selection, original);
+        }
+        active.doc.selection.clone().unwrap()
+    };
+    let low = draw(false, true);
+    let high = draw(true, true);
+    assert!(low.sample_channel(1720, 45, 0) > 0.5);
+    assert_eq!(low, high);
+    draw(true, false);
+}
+
 /// OK runs `select.refineEdge` with the edits, strokes and settings: one history step, the same
 /// result as the command with those params, and the workspace closes.
 #[test]
