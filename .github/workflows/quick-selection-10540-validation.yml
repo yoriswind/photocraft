@@ -1,0 +1,28 @@
+name: Quick Selection #10540 validation
+
+on:
+  push:
+    branches: [codex/validate-10540-20261130]
+
+permissions:
+  contents: read
+
+jobs:
+  matched-windows:
+    if: github.repository == 'yoriswind/photocraft'
+    runs-on: windows-latest
+    timeout-minutes: 55
+    env:
+      PHOTOCRAFT_NO_PRINT: "1"
+      CARGO_TARGET_DIR: D:\q10540
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
+      CARGO_TERM_COLOR: never
+      RAYON_NUM_THREADS: "4"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare exact baseline and candidate on this runner
+        shell: pwsh
+        run: ./scripts/quick-selection-10540/compare.ps1
