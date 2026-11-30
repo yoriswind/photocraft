@@ -1,0 +1,46 @@
+diff --git a/crates/ui-egui/src/dialogs/select_mask_ui/tests.rs b/crates/ui-egui/src/dialogs/select_mask_ui/tests.rs
+index 7274ffed7..0622a0715 100644
+--- a/crates/ui-egui/src/dialogs/select_mask_ui/tests.rs
++++ b/crates/ui-egui/src/dialogs/select_mask_ui/tests.rs
+@@ -38,6 +38,12 @@ fn ui(app: &mut PhotocraftApp, v: Value) -> Value {
+     try_ui(app, v).unwrap()
+ }
+ 
++fn brush_size(app: &mut PhotocraftApp, size: f64) {
++    // JSON fields in one request are independent. Set the tool before changing its own size.
++    assert_eq!(ui(app, json!({"tool": "brush"}))["tool"], "brush");
++    assert_eq!(ui(app, json!({"size": size}))["size"].as_f64(), Some(size));
++}
++
+ /// The workspace's fields and app facts as the control reply gives them.
+ fn fields(app: &mut PhotocraftApp) -> Value {
+     ui(app, json!({}))
+@@ -136,7 +142,7 @@ fn targeted_mask_edits_survive_quality_change_undo_and_redo() {
+     app.ui.mask_target = true;
+     open(&mut app).unwrap();
+     assert_eq!(selected(&mut app), 400);
+-    ui(&mut app, json!({"tool": "brush", "size": 1}));
++    brush_size(&mut app, 1.0);
+     ui(&mut app, json!({"stroke": {"points": [[1801.5, 31.5]]}}));
+     assert_eq!(selected(&mut app), 401);
+     ui(&mut app, json!({"highQuality": true}));
+@@ -165,7 +171,8 @@ fn brush_replay_commits_the_same_full_selection_at_each_quality() {
+         let original = before.doc.selection.clone();
+         let steps = before.history.past_len();
+         open(&mut app).unwrap();
+-        ui(&mut app, json!({"highQuality": high_quality, "tool": "brush", "size": 18}));
++        ui(&mut app, json!({"highQuality": high_quality}));
++        brush_size(&mut app, 18.0);
+         for points in [[[1700.0, 45.0], [1740.0, 45.0]], [[1790.0, 85.0], [1830.0, 85.0]]] {
+             ui(&mut app, json!({"stroke": {"points": points}}));
+             selected(&mut app);
+@@ -385,7 +392,8 @@ fn real_time_refinement_previews_the_stroke_being_drawn() {
+ fn changing_preview_quality_during_a_real_time_stroke_preserves_the_pending_edit() {
+     let mut app = app_sized(3600, 120);
+     open(&mut app).unwrap();
+-    ui(&mut app, json!({"view": "marchingAnts", "realTime": true, "tool": "brush", "size": 18}));
++    ui(&mut app, json!({"view": "marchingAnts", "realTime": true}));
++    brush_size(&mut app, 18.0);
+     selected(&mut app);
+     pointer(&mut app, json!({"kind": "down", "x": 1700, "y": 55, "pressure": 1.0}));
+     pointer(&mut app, json!({"kind": "move", "x": 1800, "y": 55, "pressure": 1.0}));

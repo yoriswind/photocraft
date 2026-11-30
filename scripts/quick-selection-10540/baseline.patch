@@ -1,0 +1,83 @@
+--- a/crates/ui-egui/src/dialogs/select_mask_ui.rs
++++ b/crates/ui-egui/src/dialogs/select_mask_ui.rs
+@@ -232,9 +232,13 @@
+         let shared = Arc::clone(&self.shared);
+         PendingJob::new(move |_, cancel| {
+             let started = Instant::now();
++            #[cfg(test)]
++            let traced = std::env::var_os("PHOTOCRAFT_10540_TRACE").is_some() && !job.edits.is_empty();
+             let (k, ants_wanted) = (job.k.max(1), job.recipe.ants);
+             match compute(job, cancel) {
+                 Ok(done) => {
++                    #[cfg(test)]
++                    let compute_ns = started.elapsed().as_nanos();
+                     let size = [done.shown.size.width, done.shown.size.height];
+                     let selection = done.shown.selection.clone();
+                     shared.selected.store(selected_pixels(selection.as_ref(), done.shown.bounds()), Ordering::Release);
+@@ -243,6 +247,10 @@
+                     *lock(&shared.cache) = Some(done.cache);
+                     shared.view.replace(display_image(display.as_deref(), &photocraft_compose::flatten(&done.shown)), k);
+                     *lock(&shared.error) = None;
++                    #[cfg(test)]
++                    if traced {
++                        println!("quick10540 worker compute_ns={compute_ns} total_ns={}", started.elapsed().as_nanos());
++                    }
+                     Ok(PreviewDone::new(started.elapsed()))
+                 }
+                 Err(e) => {
+@@ -497,6 +505,18 @@
+ /// The preview of `job`: the edits applied (from where the cache left off), the edge refined and the result shown as
+ /// the recipe says.
+ fn compute(job: Job, cancel: &Cancel) -> Result<Computed, String> {
++    #[cfg(test)]
++    let traced = std::env::var_os("PHOTOCRAFT_10540_TRACE").is_some() && !job.edits.is_empty();
++    #[cfg(test)]
++    let (mut previous, mut durations) = (Instant::now(), [0_u128; 6]);
++    #[cfg(test)]
++    let mut mark = |phase: usize| {
++        if traced {
++            let now = Instant::now();
++            durations[phase] = now.duration_since(previous).as_nanos();
++            previous = now;
++        }
++    };
+     if cancel.is_cancelled() {
+         return Err(CANCELLED.into());
+     }
+@@ -506,6 +526,8 @@
+         None => Arc::new(crate::proxy::proxy_document(&job.doc, k)),
+     };
+     let mut doc = (*proxy).clone();
++    #[cfg(test)]
++    mark(0);
+     let layer = job.layer.filter(|id| doc.layer(*id).is_some());
+     let mut params = job.params;
+     let start = || {
+@@ -525,7 +547,11 @@
+             None => (start(), 0),
+         };
+         let rest = scaled(job.edits.get(done..).unwrap_or_default())?;
++        #[cfg(test)]
++        mark(1);
+         let base = select_mask_edits::apply(&doc, layer, from, &rest);
++        #[cfg(test)]
++        mark(2);
+         base_cache = BaseCache { k, revision: job.revision, edits: job.edits.clone(), base: base.clone() };
+         // Nothing selected is an empty selection, not "use the layer mask".
+         doc.selection = Some(base.unwrap_or_else(|| Surface::new(photocraft_color::PixelFormat::GRAY8)));
+@@ -533,7 +559,15 @@
+             o.remove("target");
+         }
+     }
++    #[cfg(test)]
++    mark(4);
+     let shown = with_engine_cancel(cancel, |ctx| crate::select_mask_view::preview_proxy(doc, layer, &params, &job.recipe, k, Some(ctx)));
++    #[cfg(test)]
++    mark(5);
++    #[cfg(test)]
++    if traced {
++        println!("quick10540 compute_ns[proxy,edit_setup,apply_edit,mask_reduce,refine_setup,refine]={durations:?}");
++    }
+     if cancel.is_cancelled() {
+         return Err(CANCELLED.into());
+     }
