@@ -26,16 +26,17 @@ jobs:
         run: |
           set -euo pipefail
           export CARGO="$RUNNER_TEMP/cargo-record-args"
+          export ARG_RECORD="$RUNNER_TEMP/cargo-args.txt"
           cat > "$CARGO" <<'EOF'
           #!/usr/bin/env bash
-          printf '%s\n' "$@"
+          printf '%s\n' "$@" > "$ARG_RECORD"
           EOF
           chmod +x "$CARGO"
           unset CRAFT_CACHE_UNITS PHOTOCRAFT_CI_EXCLUDE PHOTOCRAFT_CORPUS_TESTS
           check() {
-            local actual
-            actual="$("$1" "$2" "${@:3}")"
-            diff -u <(printf '%s\n' "${expected[@]}") <(printf '%s\n' "$actual")
+            : > "$ARG_RECORD"
+            "$@"
+            diff -u <(printf '%s\n' "${expected[@]}") "$ARG_RECORD"
           }
 
           expected=(test --workspace --locked --features heif --doc)
