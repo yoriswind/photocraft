@@ -11,12 +11,15 @@ jobs:
   matched-windows:
     if: github.repository == 'yoriswind/photocraft'
     runs-on: windows-latest
-    timeout-minutes: 55
+    timeout-minutes: 75
     env:
       PHOTOCRAFT_NO_PRINT: "1"
       CARGO_TARGET_DIR: D:\q10540
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
       CARGO_TERM_COLOR: never
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "3"
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
       RAYON_NUM_THREADS: "4"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

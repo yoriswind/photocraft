@@ -1,8 +1,8 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot)
 $paths = @{
-    baseline = '0ec46b1409f0459b6b935d4e656fc331ae5de143'
-    candidate = '04f8f10116527509d88f3dc02a167f926a6a80ea'
+    baseline = '95b410669450b72a642e2f3e6f5df1bae357a8ce'
+    candidate = '7d66a0014c93ffa771c9a71223e619be86718758'
 }
 $uiTestFile = 'crates/ui-egui/src/dialogs/select_mask_ui/tests.rs'
 $testPrefix = 'dialogs::select_mask_ui::tests::'
@@ -25,10 +25,16 @@ function ExactTest([string]$Binary, [string]$Selector, [switch]$Ignored) {
     return $result
 }
 
+$source = Join-Path $env:RUNNER_TEMP 'quick10540-source'
+git -C $root worktree add --detach $source $paths.baseline
+CheckExit 'Prepare the shared checkout path'
 foreach ($variant in 'baseline', 'candidate') {
-    $source = Join-Path $env:RUNNER_TEMP "quick10540-$variant"
-    git -C $root worktree add --detach $source $paths[$variant]
-    CheckExit "Prepare $variant source"
+    if ($variant -eq 'candidate') {
+        git -C $source restore --worktree -- $uiTestFile
+        CheckExit 'Remove the synthetic baseline fixture before switching revisions'
+        git -C $source checkout --detach $paths.candidate
+        CheckExit 'Select the exact candidate in the same checkout'
+    }
     if ((git -C $source rev-parse HEAD) -cne $paths[$variant]) { throw "$variant SHA changed" }
     [IO.File]::AppendAllText((Join-Path $source $uiTestFile), $timing)
     Push-Location -LiteralPath $source
@@ -71,6 +77,7 @@ $candidate = ($samples.candidate | Sort-Object)[1]
 $ratio = $candidate / $baseline
 $summary = @"
 24 MP Low Quality Preview to waitPreview on this Windows runner
+Both arms used opt-level 3, LTO off, codegen-units 16, and four Rayon threads.
 
 Baseline median: $baseline ms, samples $($samples.baseline -join ', '), $($pixelCounts.baseline) proxy pixels
 Candidate median: $candidate ms, samples $($samples.candidate -join ', '), $($pixelCounts.candidate) proxy pixels
