@@ -253,6 +253,16 @@ fn invert(base: Option<&Surface>, canvas: Rect) -> Option<Surface> {
 /// sampling tools reading `layer` (or the composite with Sample All Layers). A tool that finds
 /// nothing leaves the selection as it was, as the same tools do outside Select and Mask.
 pub fn apply_one(doc: &Document, layer: Option<LayerId>, base: Option<Surface>, edit: &SelectionEdit) -> Option<Surface> {
+    apply_one_cancellable(doc, layer, base, edit, &|| false)
+}
+
+fn apply_one_cancellable(
+    doc: &Document,
+    layer: Option<LayerId>,
+    base: Option<Surface>,
+    edit: &SelectionEdit,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Option<Surface> {
     let canvas = doc.bounds();
     let combine = |region: Option<Region>, m: SelectionMode| match region {
         Some(r) => combine_region(base.as_ref(), Some(&r), m),
@@ -269,7 +279,8 @@ pub fn apply_one(doc: &Document, layer: Option<LayerId>, base: Option<Surface>, 
     };
     match edit {
         SelectionEdit::Quick { points, size, add, sample_all_layers } => {
-            let region = with_doc_sampler(doc, layer, *sample_all_layers, |smp, doc| quick::quick_select(smp, doc.bounds(), points, *size));
+            let region =
+                with_doc_sampler(doc, layer, *sample_all_layers, |smp, doc| quick::quick_select_cancellable(smp, doc.bounds(), points, *size, cancelled));
             combine(region, mode(*add))
         }
         SelectionEdit::Brush { points, size, hardness, add } => paint(matting::brush_surface(points, *size, *hardness, canvas), *add),
@@ -294,9 +305,23 @@ pub fn apply_one(doc: &Document, layer: Option<LayerId>, base: Option<Surface>, 
 /// A run of Inverts is one Invert or none (pairs cancel exactly), so thousands of them cost at
 /// most one pass each between other edits (the #8783 review).
 pub fn apply(doc: &Document, layer: Option<LayerId>, base: Option<Surface>, edits: &[SelectionEdit]) -> Option<Surface> {
+    apply_cancellable(doc, layer, base, edits, &|| false).flatten()
+}
+
+/// Apply the same edits for a preview. The outer `None` indicates cancellation.
+pub fn apply_cancellable(
+    doc: &Document,
+    layer: Option<LayerId>,
+    base: Option<Surface>,
+    edits: &[SelectionEdit],
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Option<Option<Surface>> {
     let mut sel = base;
     let mut invert = false;
     for e in edits {
+        if cancelled() {
+            return None;
+        }
         if *e == SelectionEdit::Invert {
             invert = !invert;
             continue;
@@ -304,12 +329,12 @@ pub fn apply(doc: &Document, layer: Option<LayerId>, base: Option<Surface>, edit
         if std::mem::take(&mut invert) {
             sel = apply_one(doc, layer, sel, &SelectionEdit::Invert);
         }
-        sel = apply_one(doc, layer, sel, e);
+        sel = apply_one_cancellable(doc, layer, sel, e, cancelled);
     }
     if invert {
         sel = apply_one(doc, layer, sel, &SelectionEdit::Invert);
     }
-    sel
+    (!cancelled()).then_some(sel)
 }
 
 #[cfg(test)]

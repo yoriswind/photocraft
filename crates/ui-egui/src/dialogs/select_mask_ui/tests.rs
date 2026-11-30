@@ -8,8 +8,12 @@ fn app_with_selection() -> Box<PhotocraftApp> {
 }
 
 fn app_sized(w: i32, h: i32) -> Box<PhotocraftApp> {
+    app_sized_depth(w, h, 8)
+}
+
+fn app_sized_depth(w: i32, h: i32, depth: u32) -> Box<PhotocraftApp> {
     let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());
-    app.session.execute("file.new", json!({"width": w, "height": h, "depth": 8})).unwrap();
+    app.session.execute("file.new", json!({"width": w, "height": h, "depth": depth})).unwrap();
     app.session
         .edit("paint", |doc, _| {
             let s = doc.layers[0].surface_mut().unwrap();
@@ -185,13 +189,73 @@ fn high_quality_preview_is_full_size() {
     assert_eq!(describe(&app).unwrap()["proxyScale"].as_u64(), Some(1));
 }
 
-/// Edits scale with the reduced copy: points, rectangles and sizes by 1 / k.
 #[test]
-fn edits_scale_to_the_reduced_copy() {
-    let e = json!({"tool": "quick", "points": [[30.0, 60.0]], "size": 30.0, "rect": [3, 6, 9, 12], "point": [15, 3]});
-    assert_eq!(scale_edit(&e, 3), json!({"tool": "quick", "points": [[10.0, 20.0]], "size": 10.0, "rect": [1.0, 2.0, 3.0, 4.0], "point": [5.0, 1.0]}));
-    assert_eq!(scale_edit(&json!({"size": 2.0}), 4)["size"], json!(1.0), "never below a pixel");
-    assert_eq!(scale_edit(&json!("x"), 2), json!("x"));
+fn reduced_selection_keeps_thin_edits_and_sparse_default_coverage() {
+    let format = photocraft_color::PixelFormat::GRAY8;
+    let mut thin = Surface::new(format);
+    thin.write_pixel(129, 132, &[1.0]);
+    let reduced = reduced_selection(&thin, Rect::new(0, 0, 350, 380), 4).unwrap();
+    assert_eq!(reduced.sample_channel(32, 33, 0), 1.0);
+    assert_eq!(reduced.sample_channel(31, 33, 0), 0.0);
+    assert_eq!(selected_pixels(Some(&reduced), Rect::new(0, 0, 88, 95)), 1);
+
+    let mut sparse = Surface::with_default(format, &[1.0]);
+    sparse.fill_rect(Rect::new(0, 0, 5, 5), &[0.0]);
+    sparse.write_pixel(8, 1, &[0.0]);
+    let reduced = reduced_selection(&sparse, Rect::new(0, 0, 6401, 5), 5).unwrap();
+    assert_eq!(reduced.sample_channel(0, 0, 0), 0.0);
+    assert_eq!(reduced.sample_channel(1, 0, 0), 1.0);
+    assert_eq!(reduced.sample_channel(1280, 0, 0), 1.0);
+    assert_eq!(selected_pixels(Some(&reduced), Rect::new(0, 0, 1281, 1)), 1280);
+}
+
+#[test]
+fn quick_selection_at_both_preview_scales_matches_the_committed_mask() {
+    for depth in [8, 16, 32] {
+        check_quick_selection_preview_coverage(depth);
+    }
+}
+
+fn check_quick_selection_preview_coverage(depth: u32) {
+    let mut app = app_sized_depth(3600, 600, depth);
+    app.session
+        .edit("two colors", |doc, _| {
+            let surface = doc.layers[0].surface_mut().unwrap();
+            surface.fill_rect(Rect::new(0, 0, 3600, 600), &[0.0, 0.0, 1.0, 1.0]);
+            surface.fill_rect(Rect::new(1575, 150, 2025, 450), &[1.0, 0.0, 0.0, 1.0]);
+            Ok(())
+        })
+        .unwrap();
+    open(&mut app).unwrap();
+    ui(&mut app, json!({"clearSelection": true, "view": "marchingAnts"}));
+    ui(&mut app, json!({"size": 30, "stroke": {"points": [[1800.0, 300.0]]}}));
+    let mask = |app: &PhotocraftApp, scale: u32| {
+        let ants = &src(app).shared.ants;
+        assert_eq!(ants.reduction(), scale);
+        Arc::clone(&lock(&ants.cell).as_ref().expect("preview selection").0)
+    };
+    assert!(selected(&mut app) > 0);
+    let low = mask(&app, 3);
+    ui(&mut app, json!({"highQuality": true}));
+    assert!(selected(&mut app) > 0);
+    let high = mask(&app, 1);
+    ui(&mut app, json!({"highQuality": false}));
+    selected(&mut app);
+    assert_eq!(low.as_ref(), mask(&app, 3).as_ref());
+
+    ui(&mut app, json!({"commit": true}));
+    frames(&mut app, 2);
+    let doc = &app.session.active().unwrap().doc;
+    let committed = doc.selection.as_ref().unwrap();
+    let assert_coverage = |first: &Surface, second: &Surface, span: Rect| {
+        let first = photocraft_algo::selection::mask_from_surface(Some(first), span);
+        let second = photocraft_algo::selection::mask_from_surface(Some(second), span);
+        let mismatch = first.iter().zip(&second).position(|(a, b)| a.to_bits() != b.to_bits());
+        assert!(mismatch.is_none(), "{depth}-bit mask differs at pixel {mismatch:?}");
+    };
+    assert_coverage(&high, committed, doc.bounds());
+    let expected = reduced_selection(committed, doc.bounds(), 3).unwrap();
+    assert_coverage(&low, &expected, Rect::new(0, 0, 1200, 200));
 }
 
 /// Queues one pointer event and runs frames, so the tool host delivers it to the workspace's canvas.

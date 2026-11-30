@@ -8,6 +8,36 @@ use photocraft_geom::Rect;
 use super::{CutSampler, quick_select};
 use crate::segment::{Region, Sampler};
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn quadrant_certificate_matches_the_full_cut_and_refuses_more_foreground() {
+    use super::{Tuning, background_cut_in_quadrants, stroke_mask};
+    use crate::segment::{FREE, HARD_FG, RgbImage, grid_cut_impl};
+
+    let (w, h) = (588, 400);
+    let image = RgbImage { w, h, px: vec![[0.15, 0.35, 0.75]; w * h] };
+    let radius = 7.5;
+    let seeds = stroke_mask(&[(200.0, 200.0), (387.5, 200.0)], radius, w, h);
+    let distances = crate::selection::edt(&seeds, w, h);
+    let t = Tuning::default();
+    let grow = t.grow + t.grow_frac * radius;
+    let fixed: Vec<u8> = distances.iter().map(|&d| if d <= grow { HARD_FG } else { FREE }).collect();
+    let zeros = vec![0.0; w * h];
+    let weight = |d2: f32| t.floor + 1.0 / (1.0 + (d2.sqrt() / t.sigma).powf(t.k));
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
+    pool.install(|| {
+        for area in [t.area, t.area / 4.0] {
+            let costs: Vec<f32> = distances.iter().map(|&d| area * (1.0 + t.dist * (d - grow).max(0.0).powf(t.pow))).collect();
+            let original = grid_cut_impl::<true, false>(&image, &costs, &zeros, &fixed, weight, &|| false, false).unwrap();
+            let expected: Vec<bool> = fixed.iter().map(|&cell| cell == HARD_FG).collect();
+            let matches = area == t.area;
+            assert_eq!(original == expected, matches);
+            assert_eq!(background_cut_in_quadrants(&image, &costs, &fixed, &weight, 1.0, &|| false), matches);
+            assert!(!background_cut_in_quadrants(&image, &costs, &fixed, &weight, 1.0, &|| true));
+        }
+    });
+}
+
 /// The issue's layer: 800 × 600, transparent but for red 1 (100,100–300,250), red 2
 /// (500,100–600,200) and the grey ramp at y 350–450 (ten 40 px blocks from x 100, values 100,
 /// 105, …, 145). `composite` puts it over white, as the document's composite reads.
