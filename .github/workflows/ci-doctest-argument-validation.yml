@@ -1,0 +1,55 @@
+name: PhotoCraft doctest command validation
+
+on:
+  push:
+    branches: [codex/validate-photocraft-ci-doctests-20261130]
+
+permissions:
+  contents: read
+
+jobs:
+  doctest-command:
+    if: github.repository == 'yoriswind/photocraft'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: f4ae2a2bc5a86f49e0d848ecedf5c7f2c91a1035
+          persist-credentials: false
+      - name: Build the exact xtask gate entry point
+        env:
+          CARGO_INCREMENTAL: "0"
+        run: cargo build --locked -p xtask --no-default-features
+      - name: Verify actual Cargo arguments for doctests
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CARGO="$RUNNER_TEMP/cargo-record-args"
+          cat > "$CARGO" <<'EOF'
+          #!/usr/bin/env bash
+          printf '%s\n' "$@"
+          EOF
+          chmod +x "$CARGO"
+          unset CRAFT_CACHE_UNITS PHOTOCRAFT_CI_EXCLUDE PHOTOCRAFT_CORPUS_TESTS
+          check() {
+            local actual
+            actual="$("$1" "$2" "${@:3}")"
+            diff -u <(printf '%s\n' "${expected[@]}") <(printf '%s\n' "$actual")
+          }
+
+          expected=(test --workspace --locked --features heif --doc)
+          check target/debug/xtask ci doctest
+
+          export PHOTOCRAFT_CORPUS_TESTS=1
+          expected=(test --workspace --locked --features heif,photocraft-io/corpus,photocraft-engine/corpus --doc)
+          check target/debug/xtask ci doctest
+
+          export PHOTOCRAFT_CI_EXCLUDE='photocraft-io photocraft-web'
+          export CRAFT_CACHE_UNITS="$RUNNER_TEMP/cache-units.jsonl"
+          expected=(test --workspace --locked --features heif,photocraft-engine/corpus --exclude photocraft-io --exclude photocraft-web --doc --message-format json-render-diagnostics)
+          check target/debug/xtask ci doctest
+
+          expected=(test --workspace --doc)
+          check target/debug/xtask doctest
+          git diff --exit-code -- Cargo.lock
