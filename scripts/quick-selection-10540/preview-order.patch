@@ -1,0 +1,68 @@
+diff --git a/crates/algo/src/segment/quick.rs b/crates/algo/src/segment/quick.rs
+index 87e4b5ac3..6055ac962 100644
+--- a/crates/algo/src/segment/quick.rs
++++ b/crates/algo/src/segment/quick.rs
+@@ -114,6 +114,7 @@ pub fn quick_select(sampler: &dyn Sampler, canvas: Rect, points: &[(f32, f32)],
+ }
+ 
+ /// Quick Selection for a preview job that may be replaced by a newer request.
++/// Read only the next window so a larger speculative read cannot delay the preview.
+ pub fn quick_select_cancellable(
+     sampler: &dyn Sampler,
+     canvas: Rect,
+@@ -121,7 +122,7 @@ pub fn quick_select_cancellable(
+     size: f32,
+     cancelled: &(dyn Fn() -> bool + Sync),
+ ) -> Option<Region> {
+-    quick_select_batched_cancellable::<true>(sampler, canvas, points, size, &Tuning::default(), SPECULATE, cancelled).map(|(region, _)| region)
++    quick_select_batched_cancellable::<true>(sampler, canvas, points, size, &Tuning::default(), 1, cancelled).map(|(region, _)| region)
+ }
+ 
+ /// [`quick_select`] with explicit model constants.
+diff --git a/crates/algo/src/segment/quick_ramp_tests.rs b/crates/algo/src/segment/quick_ramp_tests.rs
+index 5910107ac..39d7e7266 100644
+--- a/crates/algo/src/segment/quick_ramp_tests.rs
++++ b/crates/algo/src/segment/quick_ramp_tests.rs
+@@ -146,6 +146,42 @@ fn a_click_on_red_1_selects_red_1_alone() {
+     assert_eq!(r.at(120, 400), 0.0, "the ramp stays unselected");
+ }
+ 
++#[test]
++fn preview_keeps_the_same_grown_cut_and_can_stop_after_sampling() {
++    use super::{RgbImage, Tuning, quick_select_batched, quick_select_cancellable};
++    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
++
++    struct CountWindows<'a> {
++        source: CutSampler<'a>,
++        sampled: AtomicUsize,
++    }
++
++    impl Sampler for CountWindows<'_> {
++        fn rgba(&self, rect: Rect) -> Vec<[f32; 4]> {
++            self.source.rgba(rect)
++        }
++
++        fn rgb_scaled(&self, rect: Rect, step: usize) -> RgbImage {
++            self.sampled.fetch_add(1, Relaxed);
++            self.source.rgb_scaled(rect, step)
++        }
++    }
++
++    let layer = Layer { composite: false };
++    let points = [(200.0, 175.0)];
++    let size = 30.0;
++    let (expected, needed) = quick_select_batched::<true>(&CutSampler(&layer), CANVAS, &points, size, &Tuning::default(), super::SPECULATE).unwrap();
++    assert!(needed > 1, "the selected rectangle reaches the first window's edge");
++    let sampler = CountWindows { source: CutSampler(&layer), sampled: AtomicUsize::new(0) };
++    let preview = quick_select_cancellable(&sampler, CANVAS, &points, size, &|| false).unwrap();
++    assert_eq!((preview.bbox, preview.mask), (expected.bbox, expected.mask));
++    assert_eq!(sampler.sampled.swap(0, Relaxed), needed);
++
++    let cancelled = || sampler.sampled.load(Relaxed) != 0;
++    assert!(quick_select_cancellable(&sampler, CANVAS, &points, size, &cancelled).is_none());
++    assert_eq!(sampler.sampled.load(Relaxed), 1);
++}
++
+ #[test]
+ fn the_composite_reads_as_before() {
+     // Opaque everywhere: the cut sampler changes nothing, the ramp was already whole.
