@@ -381,7 +381,7 @@ fn step_clippy(_: &CiOptions) -> Result<(), String> {
 
 fn step_doctest(o: &CiOptions) -> Result<(), String> {
     let mut c = cargo();
-    c.arg("test").args(gate_args(&o.exclude)).arg("--doc");
+    c.arg("test").args(test_workspace_args(&o.exclude, o.corpus)).arg("--doc");
     if cache_units::file().is_some() {
         c.args(["--message-format", "json-render-diagnostics"]);
     }
@@ -406,13 +406,13 @@ fn gate_args(exclude: &[String]) -> Vec<String> {
     args
 }
 
-/// The test build every test step shares: the gate's packages and features, TEST_TARGETS.
 /// Packages whose real-file corpus tests (`feature = "corpus"`) the gate builds in with
 /// PHOTOCRAFT_CORPUS_TESTS=1. Those tests fail when the corpus is missing, so the gate's shards
 /// fetch it first (scripts/ci-test-shard.sh); a local `ci tests` leaves them out.
 const CORPUS_FEATURES: [&str; 2] = ["photocraft-io/corpus", "photocraft-engine/corpus"];
 
-fn test_build_args(exclude: &[String], corpus: bool) -> Vec<String> {
+/// Share the package and feature selection so doctests can reuse the archive producer's build.
+fn test_workspace_args(exclude: &[String], corpus: bool) -> Vec<String> {
     let mut args = gate_args(exclude);
     if corpus {
         // `--features pkg/feature` names a package `--exclude` removed from the build: leave it out.
@@ -423,6 +423,11 @@ fn test_build_args(exclude: &[String], corpus: bool) -> Vec<String> {
             args[i + 1] = format!("{},{}", args[i + 1], extra.join(","));
         }
     }
+    args
+}
+
+fn test_build_args(exclude: &[String], corpus: bool) -> Vec<String> {
+    let mut args = test_workspace_args(exclude, corpus);
     args.extend(TEST_TARGETS[1..].iter().map(|a| a.to_string()));
     args
 }
