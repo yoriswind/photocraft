@@ -328,8 +328,16 @@ fn cut_levels<const OPTIMIZED: bool>(
     let (w, h) = (img.w, img.h);
     if w * h <= direct_px || w < 8 || h < 8 {
         #[cfg(not(target_arch = "wasm32"))]
-        if OPTIMIZED && w * h >= 128 * 1024 && w >= 8 && h >= 8 && background_cut_in_quadrants(img, cost_fg, fixed, weight, scale, cancel) {
-            return Some(fixed.iter().map(|&cell| cell == HARD_FG).collect());
+        if OPTIMIZED
+            && w * h >= 32 * 1024
+            && w >= 8
+            && h >= 8
+            && let Some(foreground) = uniform_cut_in_quadrants(img, cost_fg, fixed, weight, scale, cancel)
+        {
+            return Some(fixed.iter().map(|&cell| cell == HARD_FG || (cell == FREE && foreground)).collect());
+        }
+        if cancel() {
+            return None;
         }
         return super::grid_cut_impl::<OPTIMIZED, false>(img, cost_fg, &vec![0.0; w * h], fixed, |d2| scale * weight(d2), cancel, false);
     }
@@ -379,66 +387,104 @@ fn cut_levels<const OPTIMIZED: bool>(
     super::grid_cut_impl::<OPTIMIZED, false>(img, cost_fg, &vec![0.0; w * h], &banded, |d2| scale * weight(d2), cancel, false)
 }
 
-/// A cut that selects no free cells pays zero for every dropped edge. If it is optimal in
-/// each quadrant after removing only edges between free cells, the sum of the four minima
-/// is a lower bound on the original graph and this cut attains it. It is also the smallest
-/// source side. A quadrant that needs more foreground falls back to the original whole cut.
+/// A uniform cut of the free cells pays zero for every dropped edge. If it is optimal in
+/// each quadrant after removing only edges between free cells, the sum of those minima
+/// is a lower bound on the original graph and the cut attains it. The trials penalize
+/// the proposed label slightly, so the original uniform cut wins even against a tie.
 #[cfg(not(target_arch = "wasm32"))]
-fn background_cut_in_quadrants(
+fn uniform_cut_in_quadrants(
     img: &RgbImage,
     cost_fg: &[f32],
     fixed: &[u8],
     weight: &(dyn Fn(f32) -> f32 + Sync),
     scale: f32,
     cancel: &(dyn Fn() -> bool + Sync),
-) -> bool {
+) -> Option<bool> {
     use rayon::prelude::*;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    if rayon::current_num_threads() < 2
-        || ![0.0, f32::INFINITY].into_iter().map(|d2| scale * weight(d2)).all(|capacity| capacity.is_finite() && capacity >= 0.0)
+    // Keep terminal folding and the margin well apart at f32 precision.
+    const MAX_TRIAL_CAPACITY: f32 = 4.0;
+    let n = img.w.checked_mul(img.h)?;
+    if cancel()
+        || [img.px.len(), cost_fg.len(), fixed.len()].iter().any(|&len| len != n)
+        || rayon::current_num_threads() < 2
+        || ![0.0, f32::INFINITY].into_iter().map(|d2| scale * weight(d2)).all(|capacity| (0.0..=MAX_TRIAL_CAPACITY).contains(&capacity))
         || !img.px.iter().flatten().all(|sample| sample.is_finite())
     {
-        return false;
+        return None;
     }
-    // A small decrease in foreground costs makes trial cuts favor extra foreground. Accept
-    // the background cut only with that margin against the solver's residual tolerance.
-    const FOREGROUND_MARGIN: f32 = 0.0001;
+    const TRIAL_MARGIN: f32 = 0.0001;
     let (w, h) = (img.w as i32, img.h as i32);
     let canvas = Rect::new(0, 0, w, h);
+    // Choose the cheaper uniform label to try. A failed trial still runs the full cut.
+    let mut foreground_cost = 0.0f64;
+    let mut background_cost = 0.0f64;
+    for (i, &cell) in fixed.iter().enumerate() {
+        if cell == FREE {
+            if !(TRIAL_MARGIN..=MAX_TRIAL_CAPACITY).contains(&cost_fg[i]) {
+                return None;
+            }
+            foreground_cost += f64::from(cost_fg[i]);
+            continue;
+        }
+        if cell != HARD_FG {
+            return None;
+        }
+        let (x, y) = ((i % img.w) as i32, (i / img.w) as i32);
+        for (dx, dy, length) in super::NB {
+            for (nx, ny) in [(x + dx, y + dy), (x - dx, y - dy)] {
+                if canvas.contains(nx, ny) {
+                    let j = ny as usize * img.w + nx as usize;
+                    if fixed[j] == FREE {
+                        background_cost += f64::from(scale * weight(super::d2(img.px[i], img.px[j])) / length);
+                    }
+                }
+            }
+        }
+    }
+    let foreground = foreground_cost < background_cost;
     let (mx, my) = (w / 2, h / 2);
     let quadrants = [Rect::new(0, 0, mx, my), Rect::new(mx, 0, w, my), Rect::new(0, my, mx, h), Rect::new(mx, my, w, h)];
     let failed = AtomicBool::new(false);
-    quadrants.into_par_iter().all(|cut| {
-        let stopped = || failed.load(Ordering::Relaxed) || cancel();
-        if stopped() {
-            return false;
-        }
-        // Keep the original fixed neighbors across each boundary so their links fold into
-        // the same terminal capacity in raster order. Drop only crossing free/free links.
-        let halo = cut.inflate(1).intersect(&canvas);
-        let len = halo.width() as usize * halo.height() as usize;
-        let mut tile = RgbImage { w: halo.width() as usize, h: halo.height() as usize, px: Vec::with_capacity(len) };
-        let mut costs = Vec::with_capacity(len);
-        let mut cells = Vec::with_capacity(len);
-        for y in halo.y0..halo.y1 {
-            for x in halo.x0..halo.x1 {
-                let i = y as usize * img.w + x as usize;
-                let inside = x >= cut.x0 && x < cut.x1 && y >= cut.y0 && y < cut.y1;
-                tile.px.push(img.px[i]);
-                costs.push(cost_fg[i] - FOREGROUND_MARGIN);
-                cells.push(if !inside && fixed[i] == FREE { super::OMITTED } else { fixed[i] });
+    quadrants
+        .into_par_iter()
+        .all(|cut| {
+            let stopped = || failed.load(Ordering::Relaxed) || cancel();
+            if stopped() {
+                return false;
             }
-        }
-        let zeros = vec![0.0; len];
-        let proven = costs.iter().zip(&cells).all(|(&cost, &cell)| cell != FREE || (cost.is_finite() && cost >= 0.0))
-            && super::grid_cut_impl::<true, true>(&tile, &costs, &zeros, &cells, |d2| scale * weight(d2), &stopped, false)
-                .is_some_and(|mask| mask.iter().zip(&cells).all(|(&selected, &cell)| !selected || cell == HARD_FG));
-        if !proven {
-            failed.store(true, Ordering::Relaxed);
-        }
-        proven
-    })
+            // Keep fixed neighbors across each boundary, with their terminal labels flipped
+            // only when proving the opposite cut. Drop only crossing free/free links.
+            let halo = cut.inflate(1).intersect(&canvas);
+            let len = halo.width() as usize * halo.height() as usize;
+            let mut tile = RgbImage { w: halo.width() as usize, h: halo.height() as usize, px: Vec::with_capacity(len) };
+            let mut costs = Vec::with_capacity(len);
+            let mut cells = Vec::with_capacity(len);
+            for y in halo.y0..halo.y1 {
+                for x in halo.x0..halo.x1 {
+                    let i = y as usize * img.w + x as usize;
+                    let inside = x >= cut.x0 && x < cut.x1 && y >= cut.y0 && y < cut.y1;
+                    tile.px.push(img.px[i]);
+                    costs.push(if foreground { cost_fg[i] + TRIAL_MARGIN } else { cost_fg[i] - TRIAL_MARGIN });
+                    cells.push(match fixed[i] {
+                        FREE if !inside => super::OMITTED,
+                        HARD_FG if foreground => super::HARD_BG,
+                        cell => cell,
+                    });
+                }
+            }
+            let zeros = vec![0.0; len];
+            let (fg, bg) = if foreground { (&zeros, &costs) } else { (&costs, &zeros) };
+            let proven = costs.iter().zip(&cells).all(|(&cost, &cell)| cell != FREE || (cost.is_finite() && cost >= 0.0))
+                && super::grid_cut_impl::<true, true>(&tile, fg, bg, &cells, |d2| scale * weight(d2), &stopped, false)
+                    .is_some_and(|mask| mask.iter().zip(&cells).all(|(&selected, &cell)| !selected || cell == HARD_FG));
+            if !proven {
+                failed.store(true, Ordering::Relaxed);
+            }
+            proven
+        })
+        .then_some(foreground)
 }
 
 /// Pixels within `radius` (working pixels) of the polyline `pts`, plus each point's own pixel.

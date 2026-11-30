@@ -469,7 +469,7 @@ fn with_engine_cancel<T>(_cancel: &Cancel, run: impl FnOnce(&JobCtx) -> T) -> T 
 
 /// Reduce coverage by its maximum in each proxy pixel so thin edits remain visible.
 /// A zero-default selection can restrict the work to the blocks touched by stored tiles.
-fn reduced_selection(surface: &Surface, canvas: Rect, k: u32) -> Result<Surface, String> {
+fn reduced_selection(surface: &Surface, canvas: Rect, k: u32, cancelled: impl Fn() -> bool) -> Result<Surface, String> {
     if k <= 1 {
         return Ok(surface.clone());
     }
@@ -492,6 +492,9 @@ fn reduced_selection(surface: &Surface, canvas: Rect, k: u32) -> Result<Surface,
     // A nonzero default contributes wherever a block includes pixels outside stored tiles.
     let mut stored = if outside > 0.0 { vec![0_u64; len] } else { Vec::new() };
     for (coord, _) in surface.tiles() {
+        if cancelled() {
+            return Err(CANCELLED.into());
+        }
         let tile = coord.rect().intersect(&canvas);
         if tile.is_empty() {
             continue;
@@ -547,14 +550,22 @@ fn compute(job: Job, cancel: &Cancel) -> Result<Computed, String> {
         let edits = select_mask_edits::parse(&json!({ "edits": job.edits })).map_err(|e| e.to_string())?;
         select_mask_edits::check_size(&edits, job.doc.bounds()).map_err(|e| e.to_string())?;
         // The selection after the edits already applied, when they still lead the list.
-        let (from, done) = match job.cache.map(|c| c.base).filter(|c| c.revision == job.revision && job.edits.starts_with(&c.edits)) {
+        let reusable = job.cache.map(|c| c.base).filter(|c| {
+            let done = c.edits.len();
+            let invert = &select_mask_edits::SelectionEdit::Invert;
+            // Keep adjacent Inverts in the same apply call so a cancelling pair never
+            // converts the original mask to Gray8 before restoring it.
+            let splits_inverts = done.checked_sub(1).and_then(|last| edits.get(last)) == Some(invert) && edits.get(done) == Some(invert);
+            !splits_inverts && c.revision == job.revision && job.edits.starts_with(&c.edits)
+        });
+        let (from, done) = match reusable {
             Some(c) => (c.base, c.edits.len()),
             None => (start(), 0),
         };
         let base = select_mask_edits::apply_cancellable(&job.doc, layer, from, &edits[done..], &|| cancel.is_cancelled()).ok_or(CANCELLED)?;
         // Nothing selected is an empty selection, not "use the layer mask".
         doc.selection = Some(match &base {
-            Some(selection) => reduced_selection(selection, job.doc.bounds(), k)?,
+            Some(selection) => reduced_selection(selection, job.doc.bounds(), k, || cancel.is_cancelled())?,
             None => Surface::new(photocraft_color::PixelFormat::GRAY8),
         });
         base_cache = BaseCache { revision: job.revision, edits: job.edits, base };
