@@ -20,6 +20,7 @@ mod stats;
 mod test_binaries;
 mod version;
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
@@ -528,7 +529,18 @@ fn step_tests(o: &CiOptions, panic_hunt: bool) -> Result<(), String> {
             (Some(from), Some(k)) => read_shard_filter(from, k, o.selection)?,
             _ => None,
         };
-        c.args(nextest_args(o, panic_hunt, gpu.as_deref(), shard.as_deref()));
+        let mut args = nextest_args(o, panic_hunt, gpu.as_deref(), shard.as_deref());
+        if !panic_hunt
+            && o.from.is_some()
+            && o.shard.is_some()
+            && let Some(config) = std::env::var_os("PHOTOCRAFT_PROOF_NEXTEST_TOOL_CONFIG")
+        {
+            let path = Path::new(&config);
+            let value = path.to_str().filter(|_| path.is_absolute() && path.is_file());
+            let value = value.ok_or_else(|| format!("not an absolute Nextest tool config file: {}", path.display()))?;
+            drop(args.splice(1..1, ["--tool-config-file".to_string(), format!("craft-rank:{value}")]));
+        }
+        c.args(args);
     }
     let what = shown(&c);
     run(c, &what)
@@ -602,15 +614,38 @@ fn build_shard_archives(o: &CiOptions, dir: &Path, name: &str, shards: usize, gp
     // The build itself, and every binary it made.
     let built = nextest_list(o, &["--list-type", "binaries-only"], true)?;
     let ids: Vec<String> = built.get("rust-binaries").and_then(serde_json::Value::as_object).ok_or("nextest list: no rust-binaries")?.keys().cloned().collect();
-    // With a GPU shard every binary is listed against the gpu group; otherwise only the split ones.
-    let filter = if gpu_shard {
-        read_gpu_filter()?
-    } else {
-        let split: Vec<String> = shards::binaries_to_list(&ids, &times, shards).iter().map(|b| format!("binary_id(={b})")).collect();
-        if split.is_empty() { "none()".to_string() } else { split.join(" | ") }
+    let inventory = std::env::var_os("PHOTOCRAFT_PROOF_NEXTEST_INVENTORY").map(PathBuf::from);
+    let split = (!gpu_shard).then(|| shards::binaries_to_list(&ids, &times, shards));
+    // Linux needs the GPU classification. The ordinary Windows planner only lists split binaries.
+    let filter = match (&split, &inventory) {
+        (None, _) => read_gpu_filter()?,
+        (Some(_), Some(_)) => "all()".to_string(),
+        (Some(split), None) if split.is_empty() => "none()".to_string(),
+        (Some(split), None) => split.iter().map(|b| format!("binary_id(={b})")).collect::<Vec<_>>().join(" | "),
     };
     let listing = nextest_list(o, &["--run-ignored", "all", "-E", &filter], false)?;
-    let (binaries, target) = shards::parse_listing(&listing, gpu_shard)?;
+    let (mut binaries, target) = shards::parse_listing(&listing, gpu_shard)?;
+    if let Some(path) = inventory {
+        let path = if path == Path::new("archive") { target.join("proof-nextest-inventory.json") } else { path };
+        let listed_ids: BTreeSet<_> = binaries.iter().filter(|b| b.tests.is_some()).map(|b| b.id.as_str()).collect();
+        if listed_ids != ids.iter().map(String::as_str).collect::<BTreeSet<_>>() {
+            return Err("the proof inventory did not list every built test binary".into());
+        }
+        if !path.is_absolute() {
+            return Err(format!("proof inventory path must be absolute: {}", path.display()));
+        }
+        let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        serde_json::to_writer(file, &listing).map_err(|e| format!("{}: {e}", path.display()))?;
+
+        // Feed the Windows planner exactly the same split-only view it gets outside the proof.
+        if let Some(split) = split {
+            for binary in &mut binaries {
+                if !split.contains(&binary.id) {
+                    binary.tests = None;
+                }
+            }
+        }
+    }
     let plan = shards::plan(&binaries, &times, shards, gpu_shard)?;
     eprint!("{}", plan.summary());
     let plan_path = target.join(shards::PLAN_FILE);
