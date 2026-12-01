@@ -1,15 +1,16 @@
 name: PhotoCraft narrow HEIF archive proof
 
 on:
-  push:
+  pull_request:
     branches: [codex/prove-18444-heif-narrow]
+    types: [opened]
 
 permissions:
   contents: read
 
 jobs:
   selection:
-    if: github.repository == 'yoriswind/photocraft' && github.ref == 'refs/heads/codex/prove-18444-heif-narrow' && github.ref_name != github.event.repository.default_branch
+    if: github.repository == 'yoriswind/photocraft' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/prove-18444-heif-pr' && github.base_ref == 'codex/prove-18444-heif-narrow'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -29,9 +30,12 @@ jobs:
           git merge-base --is-ancestor "$head" HEAD
           proof_tip=$(git rev-parse HEAD)
           no_change_tip=f444ea0e4b3f5163551a0305a3f8e2297285179e
-          test "$(git rev-parse HEAD^)" = "$no_change_tip"
-          test "$(git diff --name-only "$product_tree" HEAD)" = .github/workflows/heif-18444-narrow-proof.yml
-          test "$(git diff --name-only "$no_change_tip" HEAD)" = .github/workflows/heif-18444-narrow-proof.yml
+          test "$(git rev-parse HEAD^1)" = 58bf6c401988ce9ca690ef656327f0348a4ec7f8
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^2^{tree})" = "$(git rev-parse HEAD^{tree})"
+          expected_workflows=$(printf '%s\n' .github/workflows/ci.yml .github/workflows/heif-18444-narrow-proof.yml .github/workflows/nightly-macos.yml .github/workflows/packaging-lint.yml .github/workflows/sonarcloud.yml)
+          test "$(git diff --name-only "$product_tree" HEAD)" = "$expected_workflows"
+          test "$(git diff --name-only "$no_change_tip" HEAD)" = "$expected_workflows"
           git diff --quiet "$no_change_tip^" "$no_change_tip"
           git -c advice.detachedHead=false switch --detach "$no_change_tip"
           excluded=$(python3 scripts/ci-windows-gpu-tests.py --skip-linux HEAD^)
