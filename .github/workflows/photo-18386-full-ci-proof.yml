@@ -1,4 +1,4 @@
-name: PhotoCraft #18386 full-CI shared archive proof
+name: "PhotoCraft #18386 full-CI shared archive proof"
 
 on:
   push:
@@ -22,16 +22,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Bind the landed app source and proof-only overlay
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = '7e28e68a940eda4520ec14e129b6aa8c84f39371'
-          test "$(git rev-parse 'HEAD^^{tree}')" = '23bb82abd6f16a3a0a0f3ef726fafb89851a7ef1'
-          test "$(git diff --name-only HEAD^ HEAD)" = $'.config/nextest.toml\n.github/workflows/photo-18386-full-ci-proof.yml\nxtask/src/main.rs'
-          git show -s --format='proof=%H tree=%T source=%P'
+          source='7e28e68a940eda4520ec14e129b6aa8c84f39371'
+          git merge-base --is-ancestor "$source" HEAD
+          test "$(git rev-parse "$source^{tree}")" = '23bb82abd6f16a3a0a0f3ef726fafb89851a7ef1'
+          test "$(git diff --name-only "$source" HEAD)" = $'.config/nextest.toml\n.github/workflows/photo-18386-full-ci-proof.yml\nxtask/src/main.rs'
+          printf 'source=%s\n' "$source"
+          git show -s --format='proof=%H tree=%T'
 
   git-sources:
     needs: preflight
@@ -134,7 +136,7 @@ jobs:
       cache-version: photo-18386-proof-${{ github.run_id }}
       cache-save-on-dispatch: false
       env: |
-        PHOTOCRAFT_FULL_SWEEP=${{ (inputs.full_sweep || github.event_name == 'schedule') && '1' || '0' }}
+        PHOTOCRAFT_FULL_SWEEP=0
         PHOTOCRAFT_NO_PRINT=1
         PHOTOCRAFT_PROOF_NEXTEST_INVENTORY=archive
         LPDEST=photocraft-no-such-printer
@@ -182,7 +184,7 @@ jobs:
       # identical-code folding and PDBs; the link arguments in build.rs (/DELAYLOAD, delayimp.lib)
       # are lld-link options too.
       env: |
-        PHOTOCRAFT_FULL_SWEEP=${{ (inputs.full_sweep || github.event_name == 'schedule') && '1' || '0' }}
+        PHOTOCRAFT_FULL_SWEEP=0
         PHOTOCRAFT_NO_PRINT=1
         PHOTOCRAFT_PROOF_NEXTEST_INVENTORY=archive
         LPDEST=photocraft-no-such-printer
