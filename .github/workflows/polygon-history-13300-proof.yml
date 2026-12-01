@@ -1,0 +1,42 @@
+name: "PhotoCraft #18375 Polygon History capture"
+
+on:
+  push:
+    branches: [codex/validate-polygon-history-13300]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-capture:
+    if: github.repository == 'yoriswind/photocraft' && github.event.repository.default_branch == 'main' && github.run_attempt == 1
+    runs-on: windows-latest
+    timeout-minutes: 75
+    env:
+      CARGO_TARGET_DIR: 'D:\p13300'
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
+      PHOTOCRAFT_NO_PRINT: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Prepare pinned Rust and fixture fonts
+        uses: storytold/craft-common-actions/actions/gate-setup@622531908d6663cddd95375afd2b9ded8125e458
+        with:
+          craft-fonts-ref: cc9269cd8d8258785dac603fba3122e5d2556795
+          require-craft-fonts: 'true'
+          dev-debug: '0'
+          cache-version: polygon-history-proof-${{ github.run_id }}
+          cache-save: 'false'
+      - name: Capture baseline and candidate through DX12 software rendering
+        shell: pwsh
+        run: |
+          python scripts/polygon-history-13300-proof/capture.py --worktree "$env:RUNNER_TEMP/polygon-history-app" --out "$env:RUNNER_TEMP/polygon-history-output"
+      - name: Retain same-frame screenshots and AccessKit trees
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: polygon-history-13300-windows-capture
+          path: ${{ runner.temp }}/polygon-history-output
+          if-no-files-found: error
+          retention-days: 7

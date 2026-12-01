@@ -1,0 +1,258 @@
+diff --git a/crates/ui-egui/examples/snapshot.rs b/crates/ui-egui/examples/snapshot.rs
+index 1fed32d98..5c5a10644 100644
+--- a/crates/ui-egui/examples/snapshot.rs
++++ b/crates/ui-egui/examples/snapshot.rs
+@@ -64,0 +65,189 @@ fn arg(args: &[String], name: &str) -> Option<String> {
++// Private observation of our own synthetic document through the real UI. No product API changes.
++const POLYGON_CANDIDATE_13300: bool = true;
++
++fn polygon_read_13300(h: &mut egui_kittest::Harness<'_, Box<PhotocraftApp>>, method: &str, params: Value) -> Value {
++    let ctx = h.ctx.clone();
++    let (request, _rx) = ControlRequest::new(method, params);
++    let Reply::Done(reply) = handle(h.state_mut(), &ctx, &request) else { panic!("{method} must finish immediately") };
++    assert_eq!(reply["ok"], true, "{method}: {reply}");
++    assert_ne!(reply["result"]["pending"], true, "no deferred probe commands");
++    reply["result"].clone()
++}
++
++fn polygon_call_13300(h: &mut egui_kittest::Harness<'_, Box<PhotocraftApp>>, method: &str, params: Value) -> Value {
++    let result = polygon_read_13300(h, method, params);
++    // Identical input draining to the stock Snapshot script path; no direct tool-event injection.
++    let host = craft::ui::runtime::windows::WindowHost::of(&h.ctx);
++    for _ in 0..4 * craft::automation::synthetic::MAX_CLICKS {
++        if host.injected_idle() { break; }
++        h.step();
++    }
++    assert!(host.injected_idle(), "control input must drain");
++    h.run_steps(4);
++    result
++}
++
++fn polygon_geometry_13300(h: &egui_kittest::Harness<'_, Box<PhotocraftApp>>) -> Value {
++    use photocraft_doc::{LayerContent, LiveShape};
++    let st = h.state().session.active().expect("own synthetic document");
++    let id = st.active_layer.expect("tool-created active layer");
++    let LayerContent::Shape(sh) = &st.doc.layer(id).expect("active layer").content else { panic!("tool must make a shape") };
++    let Some(LiveShape::Polygon { sides, star_ratio, corner_radius, .. }) = sh.live.as_ref() else { panic!("live Polygon required") };
++    assert_eq!(sh.path.subpaths.len(), 1);
++    serde_json::json!({
++        "layer": id.0, "sides": sides, "star_ratio": star_ratio, "corner_radius": corner_radius,
++        "path_knots": sh.path.subpaths[0].knots.len(), "path": photocraft_engine::vector_cmds::path_json(&sh.path)
++    })
++}
++
++fn polygon_expect_geometry_13300(h: &egui_kittest::Harness<'_, Box<PhotocraftApp>>, sides: u32, radius: f64, knots: usize) {
++    let geometry = polygon_geometry_13300(h);
++    assert_eq!(geometry["sides"], sides);
++    assert_eq!(geometry["star_ratio"], 1.0);
++    assert_eq!(geometry["corner_radius"], radius);
++    assert_eq!(geometry["path_knots"], knots);
++}
++
++fn polygon_ax_13300(node: egui_kittest::kittest::AccessKitNode<'_>) -> Value {
++    let children: Vec<_> = node.children().map(polygon_ax_13300).collect();
++    let bounds = node.bounding_box().map(|r| [r.x0, r.y0, r.x1, r.y1]);
++    serde_json::json!({
++        "id": format!("{:?}", node.id()), "role": format!("{:?}", node.role()),
++        "name": node.label(), "description": node.description(), "value": node.value(),
++        "focused": node.is_focused(), "hidden": node.is_hidden(), "disabled": node.is_disabled(),
++        "read_only": node.is_read_only(), "selected": node.is_selected(), "bounds": bounds, "children": children
++    })
++}
++
++fn polygon_has_visible_label_13300(tree: &Value, label: &str) -> bool {
++    (tree["name"].as_str() == Some(label) && tree["hidden"] == false && tree["bounds"].is_array())
++        || tree["children"].as_array().is_some_and(|children| children.iter().any(|child| polygon_has_visible_label_13300(child, label)))
++}
++
++fn polygon_file_13300(out: &std::path::Path, stage: &str, suffix: &str) -> std::path::PathBuf {
++    let stem = out.file_stem().and_then(|s| s.to_str()).expect("UTF-8 output stem");
++    out.with_file_name(format!("{stem}.{stage}.{suffix}"))
++}
++
++fn polygon_write_13300(path: &std::path::Path, value: &Value) {
++    assert!(!path.exists(), "probe outputs must be fresh");
++    std::fs::write(path, serde_json::to_vec_pretty(value).unwrap()).expect("write actual witness");
++}
++
++fn polygon_frame_13300(h: &mut egui_kittest::Harness<'_, Box<PhotocraftApp>>, out: &std::path::Path, stage: &str, image: bool) -> Value {
++    // None of these reads, or render(), advances the completed Harness frame (existing Snapshot pattern).
++    let document = h.state().session.active().unwrap().doc.clone();
++    let history = h.state().session.active().unwrap().history.entries();
++    let geometry = polygon_geometry_13300(h);
++    let tree = polygon_ax_13300(h.kittest_state().root());
++    let focus = h.ctx.memory(|m| m.focused()).map(|id| format!("{id:?}"));
++    let inspected = polygon_read_13300(h, "ui.inspect", Value::Null);
++    let png = if image {
++        assert!(!out.exists(), "probe PNG must be fresh");
++        let rendered = h.render().expect("strict WARP render");
++        assert_eq!((rendered.width(), rendered.height()), (1440, 900));
++        rendered.save(out).expect("save same-frame PNG");
++        // Noncryptographic content linkage only; the existing external artifact binder must seal SHA256.
++        let bytes = std::fs::read(out).expect("read just-written PNG");
++        let checksum = bytes.iter().fold(0xcbf29ce484222325u64, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3));
++        serde_json::json!({"path": out, "bytes": bytes.len(), "fnv1a64_png_noncryptographic": format!("{checksum:016x}")})
++    } else { Value::Null };
++    assert_eq!(h.state().session.active().unwrap().doc, document, "observation must not edit");
++    assert_eq!(h.state().session.active().unwrap().history.entries(), history, "observation must not append History");
++    let frame = serde_json::json!({
++        "stage": stage, "frame_tag": format!("polygon13300:{stage}"), "egui_focus": focus,
++        "tree": tree, "inspect": inspected, "history": history, "geometry": geometry, "png": png
++    });
++    polygon_write_13300(&polygon_file_13300(out, stage, "frame.json"), &frame);
++    frame
++}
++
++fn polygon_type_field_13300(h: &mut egui_kittest::Harness<'_, Box<PhotocraftApp>>, out: &std::path::Path, label: &str, text: &str, stage: &str) -> Value {
++    use egui::accesskit::Role;
++    use egui_kittest::kittest::{NodeT, Queryable};
++    let document = h.state().session.active().unwrap().doc.clone();
++    let history = h.state().session.active().unwrap().history.entries();
++    {
++        let fields: Vec<_> = h.query_all_by_role(Role::SpinButton).filter(|n| n.accesskit_node().label().as_deref() == Some(label)).collect();
++        assert_eq!(fields.len(), 1, "one real Properties {label} field; options bar is Move");
++        let node = fields[0].accesskit_node();
++        assert!(!node.is_disabled() && !node.is_hidden() && !node.is_read_only());
++        fields[0].click();
++    }
++    h.run_steps(1);
++    assert!(h.get_by_role_and_label(Role::SpinButton, label).is_focused(), "real field focus");
++    assert_eq!(h.state().session.active().unwrap().doc, document, "focus alone must not edit");
++    assert_eq!(h.state().session.active().unwrap().history.entries(), history);
++    let focused = polygon_frame_13300(h, out, stage, false);
++    // Same real input sequence as triangle_properties_fields_tests::type_radius; no shape.edit call.
++    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
++    h.event(egui::Event::Text(text.into()));
++    h.run_steps(1);
++    h.key_press(egui::Key::Tab);
++    h.run_steps(3);
++    focused
++}
++
++fn polygon_probe_13300(h: &mut egui_kittest::Harness<'_, Box<PhotocraftApp>>, out: &str, renderer: Value) {
++    use craft::draw::ui::shape::VectorMode;
++    let out = std::path::Path::new(out);
++    assert!(out.is_absolute() && out.parent().is_some_and(|p| p.is_dir()));
++    assert!(h.state().session.active().is_none(), "fresh private fixture");
++    polygon_call_13300(h, "engine.execute", serde_json::json!({"command": "file.new", "params": {"width": 400, "height": 300, "background": "white", "name": "Own Polygon History fixture"}}));
++    polygon_call_13300(h, "ui.set", serde_json::json!({"tool": "polygon", "panels": {"history": true, "properties": true}, "dockWidth": 640, "fit": true}));
++    polygon_call_13300(h, "engine.execute", serde_json::json!({"command": "window.panel.move", "params": {"panel": "history", "anchor": "properties", "zone": "left"}}));
++    for panel in ["history", "properties"] {
++        polygon_call_13300(h, "engine.execute", serde_json::json!({"command": "window.panel.activate", "params": {"panel": panel}}));
++    }
++    assert_eq!(h.state().ui.tool_options.shape_mode, VectorMode::Shape);
++    assert_eq!(h.state().ui.tool_options.polygon_sides, 5);
++    assert_eq!(h.state().ui.tool_options.polygon_corner_radius, 0.0);
++    let initial = h.state().session.active().unwrap().history.entries();
++    let initial_layers = h.state().session.active().unwrap().doc.layer_count();
++    polygon_call_13300(h, "ui.pointer", serde_json::json!({"tool": "polygon", "events": [
++        {"kind": "down", "x": 100, "y": 60}, {"kind": "move", "x": 300, "y": 240}, {"kind": "up", "x": 300, "y": 240}
++    ]}));
++    h.run_steps(8);
++    assert_eq!(h.state().session.active().unwrap().doc.layer_count(), initial_layers + 1);
++    polygon_expect_geometry_13300(h, 5, 0.0, 5);
++    let expected = if POLYGON_CANDIDATE_13300 { ["Polygon Tool", "Change Polygon Sides", "Change Rounded Polygon"] } else { ["New Shape Layer", "Edit Shape", "Edit Shape"] };
++    let created = h.state().session.active().unwrap().history.entries();
++    assert_eq!(created.len(), initial.len() + 1);
++    assert_eq!(created.last().map(String::as_str), Some(expected[0]));
++    // Hide Polygon's options fields by selecting Move; edit the selected live shape's Properties.
++    polygon_call_13300(h, "ui.set", serde_json::json!({"tool": "move"}));
++    assert_eq!(h.state().session.active().unwrap().history.entries(), created);
++    let mut frames = vec![polygon_frame_13300(h, out, "created", false)];
++    frames.push(polygon_type_field_13300(h, out, "Sides", "8", "sides-focused"));
++    polygon_expect_geometry_13300(h, 8, 0.0, 8);
++    let sides = h.state().session.active().unwrap().history.entries();
++    assert_eq!(sides.len(), created.len() + 1);
++    assert_eq!(sides.last().map(String::as_str), Some(expected[1]));
++    frames.push(polygon_frame_13300(h, out, "sides-committed", false));
++    frames.push(polygon_type_field_13300(h, out, "Corner radius", "15", "radius-focused"));
++    // Rounded polygons keep semantic sides but split each vertex into two path knots (existing oracle).
++    polygon_expect_geometry_13300(h, 8, 15.0, 16);
++    let final_history = h.state().session.active().unwrap().history.entries();
++    assert_eq!(final_history.len(), sides.len() + 1);
++    let expected_suffix: Vec<String> = expected.into_iter().map(str::to_owned).collect();
++    assert_eq!(&final_history[..initial.len()], initial.as_slice());
++    assert_eq!(&final_history[initial.len()..], expected_suffix.as_slice());
++    h.run_steps(12);
++    let final_frame = polygon_frame_13300(h, out, "rounded", true);
++    for label in expected {
++        assert!(polygon_has_visible_label_13300(&final_frame["tree"], label), "History must actually expose {label}");
++    }
++    frames.push(final_frame);
++    let witness = serde_json::json!({
++        "case": "polygon13300", "candidate": POLYGON_CANDIDATE_13300,
++        "status": "PASS_AWAITING_VISUAL_INSPECTION", "visual_inspection": "PENDING", "platform_accessibility_scan": "NOT_RUN",
++        "baseline_is_feature_pass": false, "renderer": renderer, "initial_history": initial, "expected_suffix": expected,
++        "keyboard_commit": "real SpinButton click, primary+A, Text, Tab", "frames": frames,
++        "source_record": null, "producer": null, "artifact": null, "grant": null, "release": null,
++        "binding_note": "External existing source/artifact/release binder must supply actual identities and SHA256; these nulls are not authority.",
++        "language": {"preference": h.state().session.prefs().interface.language, "resolved": photocraft_ui_egui::i18n::current().code()}
++    });
++    polygon_write_13300(&polygon_file_13300(out, "polygon13300", "witness.json"), &witness);
++    println!("Polygon13300: PASS_AWAITING_VISUAL_INSPECTION; candidate={POLYGON_CANDIDATE_13300}");
++}
++
+@@ -76,0 +266,11 @@ fn main() {
++    let polygon_probe = args.iter().any(|a| a == "--polygon-probe-13300");
++    if polygon_probe {
++        assert!(args.iter().any(|a| a == "--safe-gpu"));
++        assert!(script.is_empty(), "private probe accepts no external script");
++        for flag in ["--open", "--background-jobs", "--settle-ms", "--click-at", "--right-click-at", "--hover-at", "--wayland-notice", "--update-notice", "--monitor", "--window-top", "--hardware-filtering"] {
++            assert!(!args.iter().any(|a| a == flag), "probe does not accept {flag}");
++        }
++        assert_eq!((w, h, scale), (1440.0, 900.0, 1.0));
++        assert_eq!(arg(&args, "--system-theme").as_deref(), Some("dark"));
++    }
++
+@@ -106,7 +306,32 @@ fn main() {
+-    let mut harness = egui_kittest::Harness::builder()
+-        .with_size(egui::vec2(w, h))
+-        .with_pixels_per_point(scale)
+-        .with_max_steps(64)
+-        .with_render_options(render_options)
+-        .wgpu()
+-        .build_eframe(move |cc| {
++    let builder =
++        egui_kittest::Harness::builder().with_size(egui::vec2(w, h)).with_pixels_per_point(scale).with_max_steps(64).with_render_options(render_options);
++    let mut probe_renderer = None;
++    let builder = if polygon_probe {
++        use eframe::egui_wgpu::{self, wgpu};
++        use egui_kittest::wgpu::{WgpuTestRenderer, create_render_state};
++        let mut setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
++        setup.instance_descriptor.backends = wgpu::Backends::DX12;
++        setup.native_adapter_selector = Some(std::sync::Arc::new(|adapters, _| {
++            adapters
++                .iter()
++                .find(|adapter| {
++                    let info = adapter.get_info();
++                    info.backend == wgpu::Backend::Dx12 && info.device_type == wgpu::DeviceType::Cpu && info.name == "Microsoft Basic Render Driver" && info.vendor == 0x1414 && info.device == 0x8c
++                })
++                .cloned()
++                .ok_or_else(|| "The DX12 Microsoft Basic Render Driver is required for this probe".to_owned())
++        }));
++        let state = create_render_state(egui_wgpu::WgpuSetup::CreateNew(setup), render_options);
++        let info = state.adapter.get_info();
++        assert_eq!(info.backend, wgpu::Backend::Dx12);
++        assert_eq!(info.device_type, wgpu::DeviceType::Cpu);
++        assert_eq!(info.name, "Microsoft Basic Render Driver");
++        assert_eq!((info.vendor, info.device), (0x1414, 0x8c));
++        probe_renderer = Some(
++            serde_json::json!({"adapter": info.name, "backend": format!("{:?}", info.backend), "device_type": format!("{:?}", info.device_type), "vendor": info.vendor, "device": info.device}),
++        );
++        builder.renderer(WgpuTestRenderer::from_render_state(state))
++    } else {
++        builder.wgpu()
++    };
++    let mut harness = builder.build_eframe(move |cc| {
+@@ -156,0 +382,11 @@ fn main() {
++    if polygon_probe {
++        polygon_probe_13300(&mut harness, &out, probe_renderer.expect("strict Polygon renderer"));
++        // Preserve the stock collector's actual performance/locale reports on this early-return path.
++        let inspected = polygon_read_13300(&mut harness, "ui.inspect", Value::Null);
++        println!("perf: {}", inspected["perf"]["timings"]);
++        println!(
++            "language: {}",
++            serde_json::json!({"preference": harness.state().session.prefs().interface.language, "resolved": photocraft_ui_egui::i18n::current().code()})
++        );
++        return;
++    }
