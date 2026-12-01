@@ -1,0 +1,480 @@
+diff --git a/crates/algo/src/segment.rs b/crates/algo/src/segment.rs
+index 17d7f24b027ac754d184259c33c52ab2d94de9ac..d4622dde0f182114cce4128302864db1ee2f8a77 100644
+--- a/crates/algo/src/segment.rs
++++ b/crates/algo/src/segment.rs
+@@ -285,6 +285,8 @@ pub fn contrast_beta(img: &RgbImage) -> f32 {
+ pub const FREE: u8 = 0;
+ pub const HARD_FG: u8 = 1;
+ pub const HARD_BG: u8 = 2;
++/// A free cell outside a trial subgraph. Its incident edges are absent from that trial.
++const OMITTED: u8 = u8::MAX;
+ 
+ /// Binary labelling of a grid by one min cut (Boykov & Jolly 2001):
+ /// minimises `Σ D_p(l_p) + Σ_{p~q} [l_p ≠ l_q] γ e^{-β‖z_p−z_q‖²} / dist(p,q)` over the
+@@ -312,7 +314,7 @@ pub fn grid_cut_cancellable(
+     weight: impl Fn(f32) -> f32,
+     cancel: &dyn Fn() -> bool,
+ ) -> Option<Vec<bool>> {
+-    grid_cut_impl::<true>(img, cost_fg, cost_bg, fixed, weight, cancel, false)
++    grid_cut_impl::<true, false>(img, cost_fg, cost_bg, fixed, weight, cancel, false)
+ }
+ 
+ /// [`grid_cut_cancellable`] solved with Boykov–Kolmogorov instead of push/relabel: faster when
+@@ -326,17 +328,17 @@ pub fn grid_cut_bk_cancellable(
+     weight: impl Fn(f32) -> f32,
+     cancel: &dyn Fn() -> bool,
+ ) -> Option<Vec<bool>> {
+-    grid_cut_impl::<true>(img, cost_fg, cost_bg, fixed, weight, cancel, true)
++    grid_cut_impl::<true, false>(img, cost_fg, cost_bg, fixed, weight, cancel, true)
+ }
+ 
+ mod edge_starts;
+ 
+ // The const parameter also runs the previous full scan in before/after workflow tests.
+ fn grid_cut_weighted<const OPTIMIZED: bool>(img: &RgbImage, cost_fg: &[f32], cost_bg: &[f32], fixed: &[u8], weight: impl Fn(f32) -> f32) -> Vec<bool> {
+-    grid_cut_impl::<OPTIMIZED>(img, cost_fg, cost_bg, fixed, weight, &|| false, false).unwrap_or_default()
++    grid_cut_impl::<OPTIMIZED, false>(img, cost_fg, cost_bg, fixed, weight, &|| false, false).unwrap_or_default()
+ }
+ 
+-fn grid_cut_impl<const OPTIMIZED: bool>(
++fn grid_cut_impl<const OPTIMIZED: bool, const OMIT_EDGES: bool>(
+     img: &RgbImage,
+     cost_fg: &[f32],
+     cost_bg: &[f32],
+@@ -384,7 +386,7 @@ fn grid_cut_impl<const OPTIMIZED: bool>(
+                 continue;
+             }
+             let j = (ny as usize) * img.w + nx as usize;
+-            if OPTIMIZED && idx[i] == u32::MAX && idx[j] == u32::MAX {
++            if (OMIT_EDGES && (fixed[i] == OMITTED || fixed[j] == OMITTED)) || (OPTIMIZED && idx[i] == u32::MAX && idx[j] == u32::MAX) {
+                 continue;
+             }
+             let wt = weight(d2(a, img.px[j])) / len;
+diff --git a/crates/algo/src/segment/quick.rs b/crates/algo/src/segment/quick.rs
+index 0415d51cd018d2159ef62a2ee8e3abba95132d10..2df980949541b72a864406ebb968070d7f5097a3 100644
+--- a/crates/algo/src/segment/quick.rs
++++ b/crates/algo/src/segment/quick.rs
+@@ -113,6 +113,18 @@ pub fn quick_select(sampler: &dyn Sampler, canvas: Rect, points: &[(f32, f32)],
+     quick_select_with(sampler, canvas, points, size, &Tuning::default())
+ }
+ 
++/// Quick Selection for a preview job that may be replaced by a newer request.
++/// Read only the next window so a larger speculative read cannot delay the preview.
++pub fn quick_select_cancellable(
++    sampler: &dyn Sampler,
++    canvas: Rect,
++    points: &[(f32, f32)],
++    size: f32,
++    cancelled: &(dyn Fn() -> bool + Sync),
++) -> Option<Region> {
++    quick_select_batched_cancellable::<true, true>(sampler, canvas, points, size, &Tuning::default(), 1, cancelled).map(|(region, _)| region)
++}
++
+ /// [`quick_select`] with explicit model constants.
+ pub fn quick_select_with(sampler: &dyn Sampler, canvas: Rect, points: &[(f32, f32)], size: f32, t: &Tuning) -> Option<Region> {
+     quick_select_using::<true>(sampler, canvas, points, size, t)
+@@ -132,7 +144,19 @@ pub(super) fn quick_select_batched<const OPTIMIZED: bool>(
+     t: &Tuning,
+     batch: usize,
+ ) -> Option<(Region, usize)> {
+-    if points.is_empty() || canvas.is_empty() {
++    quick_select_batched_cancellable::<OPTIMIZED, true>(sampler, canvas, points, size, t, batch, &|| false)
++}
++
++fn quick_select_batched_cancellable<const OPTIMIZED: bool, const CACHE_EQUAL_WEIGHT: bool>(
++    sampler: &dyn Sampler,
++    canvas: Rect,
++    points: &[(f32, f32)],
++    size: f32,
++    t: &Tuning,
++    batch: usize,
++    cancelled: &(dyn Fn() -> bool + Sync),
++) -> Option<(Region, usize)> {
++    if points.is_empty() || canvas.is_empty() || cancelled() {
+         return None;
+     }
+     let r = size.max(1.0) / 2.0;
+@@ -156,7 +180,7 @@ pub(super) fn quick_select_batched<const OPTIMIZED: bool>(
+     // Index of the smallest window kept so far in this batch: larger ones stop cutting.
+     let kept = std::sync::atomic::AtomicUsize::new(usize::MAX);
+     let attempt = |index: usize, margin: i32| -> Attempt {
+-        let cancel = || kept.load(std::sync::atomic::Ordering::Relaxed) < index;
++        let cancel = || cancelled() || kept.load(std::sync::atomic::Ordering::Relaxed) < index;
+         if cancel() {
+             return Attempt::Cancelled;
+         }
+@@ -175,7 +199,7 @@ pub(super) fn quick_select_batched<const OPTIMIZED: bool>(
+             return Attempt::Cancelled;
+         }
+         let inner = [window.x0 > canvas.x0, window.y0 > canvas.y0, window.x1 < canvas.x1, window.y1 < canvas.y1];
+-        let Some(low) = select_working_using::<OPTIMIZED>(&img, &seeds, rw, t, &cancel) else { return Attempt::Cancelled };
++        let Some(low) = select_working_using::<OPTIMIZED, CACHE_EQUAL_WEIGHT>(&img, &seeds, rw, t, &cancel) else { return Attempt::Cancelled };
+         let touches = |side: usize| match side {
+             0 => (0..lh).any(|y| low[y * lw]),
+             1 => (0..lw).any(|x| low[x]),
+@@ -205,6 +229,9 @@ pub(super) fn quick_select_batched<const OPTIMIZED: bool>(
+         };
+         #[cfg(target_arch = "wasm32")]
+         let results: Vec<Attempt> = batch.iter().enumerate().map(|(i, &m)| attempt(i, m)).collect();
++        if cancelled() {
++            return None;
++        }
+         for result in results {
+             sizes += 1;
+             match result {
+@@ -260,23 +287,36 @@ pub(super) fn margins_to_try(margin: i32, bbox: Rect, canvas: Rect, count: usize
+ /// The model at working resolution: `seeds` (the brush footprint, `radius` working pixels) are
+ /// selected; returns the selection.
+ pub fn select_working(img: &RgbImage, seeds: &[bool], radius: f32, t: &Tuning) -> Vec<bool> {
+-    select_working_using::<true>(img, seeds, radius, t, &|| false).unwrap_or_default()
++    select_working_using::<true, true>(img, seeds, radius, t, &|| false).unwrap_or_default()
+ }
+ 
+-fn select_working_using<const OPTIMIZED: bool>(img: &RgbImage, seeds: &[bool], radius: f32, t: &Tuning, cancel: &dyn Fn() -> bool) -> Option<Vec<bool>> {
++fn select_working_using<const OPTIMIZED: bool, const CACHE_EQUAL_WEIGHT: bool>(
++    img: &RgbImage,
++    seeds: &[bool],
++    radius: f32,
++    t: &Tuning,
++    cancel: &(dyn Fn() -> bool + Sync),
++) -> Option<Vec<bool>> {
+     let (w, h) = (img.w, img.h);
+     let d = crate::selection::edt(seeds, w, h);
+     let grow = (t.grow + t.grow_frac * radius).max(0.0);
+     let cost_fg: Vec<f32> = d.iter().map(|d| t.area * (1.0 + t.dist * (d - grow).max(0.0).powf(t.pow))).collect();
+     let fixed: Vec<u8> = d.iter().map(|d| if *d <= grow { HARD_FG } else { FREE }).collect();
+     let (floor, sigma, k) = (t.floor, t.sigma.max(1e-4), t.k);
+-    let weight = move |d2: f32| floor + 1.0 / (1.0 + (d2.sqrt() / sigma).powf(k));
++    let calculate_weight = |d2: f32| floor + 1.0 / (1.0 + (d2.sqrt() / sigma).powf(k));
++    // Equal-color neighbors share this exact weight, including for custom tuning values.
++    let equal_color_weight = if CACHE_EQUAL_WEIGHT { calculate_weight(0.0) } else { 0.0 };
++    let weight = |d2: f32| if CACHE_EQUAL_WEIGHT && d2.to_bits() == 0 { equal_color_weight } else { calculate_weight(d2) };
+     if cancel() {
+         return None;
+     }
+     cut_levels::<OPTIMIZED>(img, &fixed, &cost_fg, &weight, 1.0, t.direct_px.max(1024), cancel)
+ }
+ 
++#[cfg(test)]
++#[path = "quick_weight_comparison.rs"]
++mod weight_comparison;
++
+ /// Band half-width (pixels) re-cut at each finer level.
+ const BAND: f32 = 3.0;
+ 
+@@ -288,15 +328,26 @@ fn cut_levels<const OPTIMIZED: bool>(
+     img: &RgbImage,
+     fixed: &[u8],
+     cost_fg: &[f32],
+-    weight: &dyn Fn(f32) -> f32,
++    weight: &(dyn Fn(f32) -> f32 + Sync),
+     scale: f32,
+     direct_px: usize,
+-    cancel: &dyn Fn() -> bool,
++    cancel: &(dyn Fn() -> bool + Sync),
+ ) -> Option<Vec<bool>> {
+     let (w, h) = (img.w, img.h);
+-    let zeros = vec![0.0f32; w * h];
+     if w * h <= direct_px || w < 8 || h < 8 {
+-        return super::grid_cut_impl::<OPTIMIZED>(img, cost_fg, &zeros, fixed, |d2| scale * weight(d2), cancel, false);
++        #[cfg(not(target_arch = "wasm32"))]
++        if OPTIMIZED
++            && w * h >= 32 * 1024
++            && w >= 8
++            && h >= 8
++            && let Some(foreground) = uniform_cut_in_quadrants(img, cost_fg, fixed, weight, scale, cancel)
++        {
++            return Some(fixed.iter().map(|&cell| cell == HARD_FG || (cell == FREE && foreground)).collect());
++        }
++        if cancel() {
++            return None;
++        }
++        return super::grid_cut_impl::<OPTIMIZED, false>(img, cost_fg, &vec![0.0; w * h], fixed, |d2| scale * weight(d2), cancel, false);
+     }
+     let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+     let coarse_img = img.downsample(2);
+@@ -341,7 +392,107 @@ fn cut_levels<const OPTIMIZED: bool>(
+             }
+         })
+         .collect();
+-    super::grid_cut_impl::<OPTIMIZED>(img, cost_fg, &zeros, &banded, |d2| scale * weight(d2), cancel, false)
++    super::grid_cut_impl::<OPTIMIZED, false>(img, cost_fg, &vec![0.0; w * h], &banded, |d2| scale * weight(d2), cancel, false)
++}
++
++/// A uniform cut of the free cells pays zero for every dropped edge. If it is optimal in
++/// each quadrant after removing only edges between free cells, the sum of those minima
++/// is a lower bound on the original graph and the cut attains it. The trials penalize
++/// the proposed label slightly, so the original uniform cut wins even against a tie.
++#[cfg(not(target_arch = "wasm32"))]
++fn uniform_cut_in_quadrants(
++    img: &RgbImage,
++    cost_fg: &[f32],
++    fixed: &[u8],
++    weight: &(dyn Fn(f32) -> f32 + Sync),
++    scale: f32,
++    cancel: &(dyn Fn() -> bool + Sync),
++) -> Option<bool> {
++    use rayon::prelude::*;
++    use std::sync::atomic::{AtomicBool, Ordering};
++
++    // Keep terminal folding and the margin well apart at f32 precision.
++    const MAX_TRIAL_CAPACITY: f32 = 4.0;
++    let n = img.w.checked_mul(img.h)?;
++    if cancel()
++        || [img.px.len(), cost_fg.len(), fixed.len()].iter().any(|&len| len != n)
++        || rayon::current_num_threads() < 2
++        || ![0.0, f32::INFINITY].into_iter().map(|d2| scale * weight(d2)).all(|capacity| (0.0..=MAX_TRIAL_CAPACITY).contains(&capacity))
++        || !img.px.iter().flatten().all(|sample| sample.is_finite())
++    {
++        return None;
++    }
++    const TRIAL_MARGIN: f32 = 0.0001;
++    let (w, h) = (img.w as i32, img.h as i32);
++    let canvas = Rect::new(0, 0, w, h);
++    // Choose the cheaper uniform label to try. A failed trial still runs the full cut.
++    let mut foreground_cost = 0.0f64;
++    let mut background_cost = 0.0f64;
++    for (i, &cell) in fixed.iter().enumerate() {
++        if cell == FREE {
++            if !(TRIAL_MARGIN..=MAX_TRIAL_CAPACITY).contains(&cost_fg[i]) {
++                return None;
++            }
++            foreground_cost += f64::from(cost_fg[i]);
++            continue;
++        }
++        if cell != HARD_FG {
++            return None;
++        }
++        let (x, y) = ((i % img.w) as i32, (i / img.w) as i32);
++        for (dx, dy, length) in super::NB {
++            for (nx, ny) in [(x + dx, y + dy), (x - dx, y - dy)] {
++                if canvas.contains(nx, ny) {
++                    let j = ny as usize * img.w + nx as usize;
++                    if fixed[j] == FREE {
++                        background_cost += f64::from(scale * weight(super::d2(img.px[i], img.px[j])) / length);
++                    }
++                }
++            }
++        }
++    }
++    let foreground = foreground_cost < background_cost;
++    let (mx, my) = (w / 2, h / 2);
++    let quadrants = [Rect::new(0, 0, mx, my), Rect::new(mx, 0, w, my), Rect::new(0, my, mx, h), Rect::new(mx, my, w, h)];
++    let failed = AtomicBool::new(false);
++    quadrants
++        .into_par_iter()
++        .all(|cut| {
++            let stopped = || failed.load(Ordering::Relaxed) || cancel();
++            if stopped() {
++                return false;
++            }
++            // Keep fixed neighbors across each boundary, with their terminal labels flipped
++            // only when proving the opposite cut. Drop only crossing free/free links.
++            let halo = cut.inflate(1).intersect(&canvas);
++            let len = halo.width() as usize * halo.height() as usize;
++            let mut tile = RgbImage { w: halo.width() as usize, h: halo.height() as usize, px: Vec::with_capacity(len) };
++            let mut costs = Vec::with_capacity(len);
++            let mut cells = Vec::with_capacity(len);
++            for y in halo.y0..halo.y1 {
++                for x in halo.x0..halo.x1 {
++                    let i = y as usize * img.w + x as usize;
++                    let inside = x >= cut.x0 && x < cut.x1 && y >= cut.y0 && y < cut.y1;
++                    tile.px.push(img.px[i]);
++                    costs.push(if foreground { cost_fg[i] + TRIAL_MARGIN } else { cost_fg[i] - TRIAL_MARGIN });
++                    cells.push(match fixed[i] {
++                        FREE if !inside => super::OMITTED,
++                        HARD_FG if foreground => super::HARD_BG,
++                        cell => cell,
++                    });
++                }
++            }
++            let zeros = vec![0.0; len];
++            let (fg, bg) = if foreground { (&zeros, &costs) } else { (&costs, &zeros) };
++            let proven = costs.iter().zip(&cells).all(|(&cost, &cell)| cell != FREE || (cost.is_finite() && cost >= 0.0))
++                && super::grid_cut_impl::<true, true>(&tile, fg, bg, &cells, |d2| scale * weight(d2), &stopped, false)
++                    .is_some_and(|mask| mask.iter().zip(&cells).all(|(&selected, &cell)| !selected || cell == HARD_FG));
++            if !proven {
++                failed.store(true, Ordering::Relaxed);
++            }
++            proven
++        })
++        .then_some(foreground)
+ }
+ 
+ /// Pixels within `radius` (working pixels) of the polyline `pts`, plus each point's own pixel.
+diff --git a/crates/algo/src/segment/quick_ramp_tests.rs b/crates/algo/src/segment/quick_ramp_tests.rs
+index f7b533f4d3202e22218146ff9d422bbbd1ea55c0..9573f7a6698c23f329f202252742cabbe22edf1b 100644
+--- a/crates/algo/src/segment/quick_ramp_tests.rs
++++ b/crates/algo/src/segment/quick_ramp_tests.rs
+@@ -8,6 +8,52 @@ use photocraft_geom::Rect;
+ use super::{CutSampler, quick_select};
+ use crate::segment::{Region, Sampler};
+ 
++#[cfg(not(target_arch = "wasm32"))]
++#[test]
++fn quadrant_certificate_matches_uniform_full_cuts_and_falls_back_on_a_mixed_cut() {
++    use super::{Tuning, stroke_mask, uniform_cut_in_quadrants};
++    use crate::segment::{FREE, HARD_FG, RgbImage, grid_cut_impl};
++
++    let (w, h) = (588, 400);
++    let image = RgbImage { w, h, px: vec![[0.15, 0.35, 0.75]; w * h] };
++    let radius = 7.5;
++    let seeds = stroke_mask(&[(200.0, 200.0), (387.5, 200.0)], radius, w, h);
++    let distances = crate::selection::edt(&seeds, w, h);
++    let t = Tuning::default();
++    let grow = t.grow + t.grow_frac * radius;
++    let fixed: Vec<u8> = distances.iter().map(|&d| if d <= grow { HARD_FG } else { FREE }).collect();
++    let zeros = vec![0.0; w * h];
++    let weight = |d2: f32| t.floor + 1.0 / (1.0 + (d2.sqrt() / t.sigma).powf(t.k));
++    let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
++    pool.install(|| {
++        for (area, foreground) in [(t.area, false), (t.area / 4.0, true)] {
++            let costs: Vec<f32> = distances.iter().map(|&d| area * (1.0 + t.dist * (d - grow).max(0.0).powf(t.pow))).collect();
++            let original = grid_cut_impl::<true, false>(&image, &costs, &zeros, &fixed, weight, &|| false, false).unwrap();
++            assert!(original.iter().zip(&fixed).all(|(&selected, &cell)| selected == (cell == HARD_FG || foreground)));
++            assert_eq!(uniform_cut_in_quadrants(&image, &costs, &fixed, &weight, 1.0, &|| false), Some(foreground));
++            assert_eq!(uniform_cut_in_quadrants(&image, &costs, &fixed, &weight, 1.0, &|| true), None);
++        }
++        let mut mixed = image;
++        // An object larger than the seed joins it, with an inexpensive boundary against
++        // the rest of the image. Neither uniform label can certify its cut.
++        for y in 170..230 {
++            for x in 185..405 {
++                mixed.px[y * w + x] = [0.9, 0.1, 0.1];
++            }
++        }
++        let costs: Vec<f32> = distances.iter().map(|&d| t.area * (1.0 + t.dist * (d - grow).max(0.0).powf(t.pow))).collect();
++        assert_eq!(uniform_cut_in_quadrants(&mixed, &costs, &fixed, &weight, 1.0, &|| false), None);
++        let mixed_cut = grid_cut_impl::<true, false>(&mixed, &costs, &zeros, &fixed, weight, &|| false, false).unwrap();
++        assert!(mixed_cut[185 * w + 200]);
++        assert!(!mixed_cut[100 * w + 100]);
++
++        // With much larger custom capacities the trial margin can round away in f32.
++        // Use the unchanged solver for that case.
++        let large_weight = |_| 303.0862;
++        assert_eq!(uniform_cut_in_quadrants(&mixed, &costs, &fixed, &large_weight, 1.0, &|| false), None);
++    });
++}
++
+ /// The issue's layer: 800 × 600, transparent but for red 1 (100,100–300,250), red 2
+ /// (500,100–600,200) and the grey ramp at y 350–450 (ten 40 px blocks from x 100, values 100,
+ /// 105, …, 145). `composite` puts it over white, as the document's composite reads.
+@@ -100,6 +146,42 @@ fn a_click_on_red_1_selects_red_1_alone() {
+     assert_eq!(r.at(120, 400), 0.0, "the ramp stays unselected");
+ }
+ 
++#[test]
++fn preview_keeps_the_same_grown_cut_and_can_stop_after_sampling() {
++    use super::{RgbImage, Tuning, quick_select_batched, quick_select_cancellable};
++    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
++
++    struct CountWindows<'a> {
++        source: CutSampler<'a>,
++        sampled: AtomicUsize,
++    }
++
++    impl Sampler for CountWindows<'_> {
++        fn rgba(&self, rect: Rect) -> Vec<[f32; 4]> {
++            self.source.rgba(rect)
++        }
++
++        fn rgb_scaled(&self, rect: Rect, step: usize) -> RgbImage {
++            self.sampled.fetch_add(1, Relaxed);
++            self.source.rgb_scaled(rect, step)
++        }
++    }
++
++    let layer = Layer { composite: false };
++    let points = [(120.0, 400.0)];
++    let size = 30.0;
++    let (expected, needed) = quick_select_batched::<true>(&CutSampler(&layer), CANVAS, &points, size, &Tuning::default(), super::SPECULATE).unwrap();
++    assert!(needed > 1, "the selected ramp reaches the first window's edge");
++    let sampler = CountWindows { source: CutSampler(&layer), sampled: AtomicUsize::new(0) };
++    let preview = quick_select_cancellable(&sampler, CANVAS, &points, size, &|| false).unwrap();
++    assert_eq!((preview.bbox, preview.mask), (expected.bbox, expected.mask));
++    assert_eq!(sampler.sampled.swap(0, Relaxed), needed);
++
++    let cancelled = || sampler.sampled.load(Relaxed) != 0;
++    assert!(quick_select_cancellable(&sampler, CANVAS, &points, size, &cancelled).is_none());
++    assert_eq!(sampler.sampled.load(Relaxed), 1);
++}
++
+ #[test]
+ fn the_composite_reads_as_before() {
+     // Opaque everywhere: the cut sampler changes nothing, the ramp was already whole.
+diff --git a/crates/algo/src/segment/quick_weight_comparison.rs b/crates/algo/src/segment/quick_weight_comparison.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..91d392ddfdecc9842eb3beff1622f53043628fab
+--- /dev/null
++++ b/crates/algo/src/segment/quick_weight_comparison.rs
+@@ -0,0 +1,70 @@
++use std::hint::black_box;
++use std::time::Instant;
++
++use photocraft_color::PixelFormat;
++use photocraft_geom::Rect;
++use photocraft_raster::Surface;
++
++use super::super::SurfaceSampler;
++use super::{Region, Tuning, quick_select_batched_cancellable};
++
++fn compare(name: &str, surface: &Surface, canvas: Rect, points: &[(f32, f32)]) {
++    let sampler = SurfaceSampler(surface);
++    let tuning = Tuning::default();
++    let run = |cached: bool| -> ((Region, usize), f64) {
++        let started = Instant::now();
++        let result = if cached {
++            quick_select_batched_cancellable::<true, true>(&sampler, canvas, black_box(points), 30.0, &tuning, 1, &|| false)
++        } else {
++            quick_select_batched_cancellable::<true, false>(&sampler, canvas, black_box(points), 30.0, &tuning, 1, &|| false)
++        }
++        .expect("a stroke inside the canvas yields a selection");
++        (result, started.elapsed().as_secs_f64() * 1000.0)
++    };
++    let ((expected, windows), _) = run(false);
++    let compare_output = |(region, actual_windows): (Region, usize)| {
++        assert_eq!(region.bbox, expected.bbox, "{name} bounds");
++        assert!(region.mask == expected.mask, "{name} complete mask bytes");
++        assert_eq!(actual_windows, windows, "{name} growing-window behavior");
++    };
++    compare_output(run(true).0);
++    let (mut before, mut after) = (Vec::new(), Vec::new());
++    for pair in 0..8 {
++        let (bas, cas) = if pair % 2 == 0 {
++            (run(false), run(true))
++        } else {
++            let cas = run(true);
++            (run(false), cas)
++        };
++        compare_output(bas.0);
++        compare_output(cas.0);
++        before.push(bas.1);
++        after.push(cas.1);
++    }
++    println!("quick-weight {name} windows={windows} mask_bytes={} before_ms={before:?} after_ms={after:?}", expected.mask.len());
++}
++
++#[test]
++fn compare_exact_edge_weight_reuse() {
++    let canvas = Rect::new(0, 0, 6000, 4000);
++    let mut layer = Surface::new(PixelFormat::RGBA8);
++    layer.fill_rect(Rect::new(0, 0, 3000, 4000), &[0.85, 0.55, 0.25, 1.0]);
++    layer.fill_rect(Rect::new(3000, 0, 6000, 4000), &[0.15, 0.35, 0.75, 1.0]);
++    compare("flat-stroke-24mp", &layer, canvas, &[(4500.0, 2000.0), (4875.0, 2000.0)]);
++    compare("contrast-click-24mp", &layer, canvas, &[(3001.0, 2000.0)]);
++    drop(layer);
++
++    let canvas = Rect::new(0, 0, 1024, 768);
++    let mut layer = Surface::new(PixelFormat::RGBA8);
++    let mut pixels = Vec::new();
++    for y in 0..canvas.height() {
++        for x in 0..canvas.width() {
++            let key = (x as u32).wrapping_mul(0x9e37_79b9) ^ (y as u32).wrapping_mul(0x85eb_ca6b);
++            let mixed = (key ^ (key >> 16)).wrapping_mul(0x7feb_352d);
++            let sample = |shift: u32| ((mixed >> shift) & 255) as f32 / 255.0;
++            pixels.extend([sample(0), sample(8), sample(16), 1.0]);
++        }
++    }
++    layer.write_region(canvas, &pixels);
++    compare("textured-stroke", &layer, canvas, &[(360.0, 384.0), (640.0, 384.0)]);
++}

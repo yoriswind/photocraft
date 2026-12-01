@@ -1,4 +1,4 @@
-name: "Quick Selection #10540 one-build Windows preview proof"
+name: "Quick Selection #10540 equal-color weight comparison"
 
 on:
   push:
@@ -8,14 +8,11 @@ permissions:
   contents: read
 
 jobs:
-  one-build-windows:
+  equal-color-weight:
     if: github.repository == 'yoriswind/photocraft'
-    runs-on: windows-latest
-    timeout-minutes: 65
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     env:
-      PHOTOCRAFT_NO_PRINT: "1"
-      CARGO_TARGET_DIR: 'D:\q10540'
-      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
       CARGO_TERM_COLOR: never
       CARGO_PROFILE_RELEASE_OPT_LEVEL: "3"
       CARGO_PROFILE_RELEASE_LTO: "off"
@@ -26,6 +23,15 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Compare window policies and run the exact preview controls
-        shell: pwsh
-        run: ./scripts/quick-selection-10540/windows-single.ps1
+      - name: Compare exact masks and solver timing
+        run: |
+          set -euo pipefail
+          patch="$GITHUB_WORKSPACE/scripts/quick-selection-10540/equal-color-comparison.patch"
+          echo "884d9afeb494b61e6fdce597231efd516d22b820fa3e576807108581f313a868  $patch" | sha256sum -c -
+          git fetch --depth=1 --no-tags https://github.com/storytold/photocraft.git 7f7d03bf840d080ab8c6cc17943ab52d6e3b02ad
+          git worktree add --detach "$RUNNER_TEMP/quick10540-equal-color" 7f7d03bf840d080ab8c6cc17943ab52d6e3b02ad
+          cd "$RUNNER_TEMP/quick10540-equal-color"
+          git apply --index "$patch"
+          test "$(git write-tree)" = 'e4e72f3fff5c268d9531c76a1430c1b422b743a1'
+          git diff --cached --check
+          cargo test --locked --release -p photocraft-algo --lib 'segment::quick::' -- --nocapture --test-threads=1
