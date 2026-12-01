@@ -1,0 +1,173 @@
+name: PhotoCraft #18584 Windows Agent Link proof
+
+on:
+  push:
+    branches: [codex/verify-18584]
+
+permissions:
+  contents: read
+
+jobs:
+  agent-link:
+    if: github.repository == 'yoriswind/photocraft' && github.ref == 'refs/heads/codex/verify-18584' && github.ref_name != github.event.repository.default_branch
+    runs-on: windows-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact comparison source
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline=f8b6a0f9cf409ef304fe4d2c2cd37c4485c47b9b
+          tests=crates/ui-egui/src/prefs/prefs_ui/agents_tests.rs
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse "$baseline^{tree}")" = 6cebc159a731929511b2335aaf326740ac6ae16c
+          git merge-base --is-ancestor "$baseline" HEAD
+          test "$(git diff --name-only "$baseline" HEAD)" = "$(printf '%s\n' .config/nextest.toml .github/workflows/agent-18584-windows-proof.yml "$tests")"
+          test "$(git rev-parse HEAD:.config/nextest.toml)" = 9e4bc9a23a1a81da6fc7678319a4de42f46f664e
+          test "$(git rev-parse "HEAD:$tests")" = 73ea256dc01dde88dd4b7cbbee5afefcbe337e23
+          printf 'Windows shard 2 historical source %s, proof head %s\n' "$baseline" "$GITHUB_SHA"
+      - uses: storytold/craft-common-actions/actions/gate-setup@be5bc5fc0f00cc0e20023f0d64f077de13e9da32
+        with:
+          craft-fonts-ref: cc9269cd8d8258785dac603fba3122e5d2556795
+          targets: ""
+          tools: cargo-nextest@0.9.150
+          dev-debug: "0"
+          cache-job: gate
+          rust-cache: "false"
+          cache-save: "false"
+          sccache: "false"
+          writes: "false"
+          caller-setup: "false"
+          env: |
+            PHOTOCRAFT_FULL_SWEEP=0
+            PHOTOCRAFT_NO_PRINT=1
+            LPDEST=photocraft-no-such-printer
+            CARGO_TARGET_DIR=D:\t
+            CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld
+            CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS=-Clink-arg=/OPT:NOICF -Clink-arg=/DEBUG:NONE
+            RUST_BACKTRACE=1
+      - name: Verify and run the original Windows shard 2 UI unit tests
+        shell: bash
+        env:
+          # Project the filter logged by run 46704268451, job 142864308514, onto the affected unit-test binary.
+          SHARD_UI_FILTER: >-
+            binary_id(=photocraft-ui-egui) & (
+            test(/^artboards_export_options_dialog_tests::/) |
+            test(/^artboards_overlap_dialog_tests::/) |
+            test(/^artboards_to_files_background_tests::/) |
+            test(/^artboards_to_pdf_reverse_tests::/) |
+            test(/^brush_mode_menu::/) |
+            test(/^canvas::document_windows::/) |
+            test(/^canvas::paint_mouse::/) |
+            test(/^canvas::paint_thread::/) |
+            test(/^canvas::path_selection_cursor_tests::/) |
+            test(/^canvas::screen_mode_floating_documents_tests::/) |
+            test(/^canvas::transform_controls_tests::/) |
+            test(/^canvas::window_drop::/) |
+            test(/^caps_lock_tests::/) |
+            test(/^chrome_settle_trials::/) |
+            test(/^color_panel_tests::/) |
+            test(/^color_swatch_tests::/) |
+            test(/^dialogs::blend_options::/) |
+            test(/^dialogs::caf_ui::/) |
+            test(/^dialogs::calculations_preview_tests::/) |
+            test(/^dialogs::camera_raw_scope_ui::/) |
+            test(/^dialogs::color_picker_ui::/) |
+            test(/^dialogs::discard_ui::/) |
+            test(/^dialogs::duplicate_layer_other_document_name_tests::/) |
+            test(/^dialogs::duplicate_layer_ui::/) |
+            test(/^dialogs::filter_preview_worker::/) |
+            test(/^dialogs::gallery_ui::/) |
+            test(/^dialogs::palette::/) |
+            test(/^dialogs::sizing::/) |
+            test(/^dialogs::tests::/) |
+            test(/^edit_session::/) |
+            test(/^eyedropper_shift_sampler_tests::/) |
+            test(/^i18n::/) |
+            test(/^lasso_click_tests::/) |
+            test(/^layer_props_ui_tests::/) |
+            test(/^layer_reveal_automation_tests::/) |
+            test(/^lock_layers_shortcut_tests::/) |
+            test(/^move_shift_diagonal_tests::/) |
+            test(/^nudge_bundle_tests::/) |
+            test(/^options_bar_brush_size_tests::/) |
+            test(/^paint_bucket_pasteboard_color_tests::/) |
+            test(/^panels::blend_preview::/) |
+            test(/^panels::brush_preview::/) |
+            test(/^panels::channels_panel::/) |
+            test(/^panels::color_hud::/) |
+            test(/^panels::fx_drag_tests::/) |
+            test(/^panels::history_panel_select_tests::/) |
+            test(/^panels::navigator::/) |
+            test(/^panels::panel_docking::/) |
+            test(/^panels::properties::/) |
+            test(/^panels::swatches_ui::/) |
+            test(/^panels::timeline_ui::/) |
+            test(/^pencil_tests::/) |
+            test(/^prefs::/) |
+            test(/^quick_mask_exit_target_tests::/) |
+            test(/^rotate_steps_tests::/) |
+            test(/^save_identity_tests::/) |
+            test(/^scratch_reads::/) |
+            test(/^screenshot_tests::/) |
+            test(/^single_line_marquee_move_tests::/) |
+            test(/^smudge_alt_finger_tests::/) |
+            test(/^tool_shift_cycle_order_tests::/) |
+            test(/^tools::brush_picker::/) |
+            test(/^tools::count_show_extras_tests::/) |
+            test(/^tools::crop_task_bar::/) |
+            test(/^tools::frame_tool::/) |
+            test(/^tools::move_lock::/) |
+            test(/^tools::move_mods::/) |
+            test(/^tools::object_selection_gear_tests::/) |
+            test(/^tools::path_selection_shape_over_saved_path_tests::/) |
+            test(/^tools::shape_controls::/) |
+            test(/^tools::shape_options::/) |
+            test(/^tools::shape_stroke_ui::/) |
+            test(/^tools::transform_tool::/) |
+            test(/^tools::type_tool::ctrl_period_cancel_tests::/) |
+            test(/^tools::type_tool::locked_layer_alert_tests::/) |
+            test(/^tools::type_tool::mask_escape_tests::/) |
+            test(/^tools::type_tool::panels_toggle_tests::/) |
+            test(/^tools::type_tool::vertical_cursor_tests::/) |
+            test(/^tools::vector_ui::ellipse_shift_circle_tests::/) |
+            test(/^tools::vector_ui::options::/) |
+            test(/^tools::vector_ui::paint_tests::/) |
+            test(/^tools::vector_ui::pen::/) |
+            test(/^tools::vector_ui::rectangle_align_edges_tests::/) |
+            test(/^tools::vector_ui::shape_properties_tests::/) |
+            test(/^window_frame_tests::/) |
+            test(=tools::type_tool::canvas_tests::an_unselected_work_path_is_not_an_area_target) |
+            test(=tools::type_tool::canvas_tests::editing_psd_type_shows_our_layout_and_cancel_restores_it) |
+            test(=tools::type_tool::canvas_tests::inspect_gates_the_overflow_flag_on_the_session) |
+            test(=tools::type_tool::canvas_tests::styles_at_follows_the_text_edit_document) |
+            test(=tools::type_tool::canvas_tests::temporary_type_transform_control_roundtrip_and_input_safety) |
+            test(=tools::type_tool::canvas_tests::temporary_type_transform_free_scale_center_scale_move_skew_and_rotation) |
+            test(=tools::type_tool::canvas_tests::the_path_pointer_is_off_while_dragging_a_text_box_or_editing) |
+            test(=tools::type_tool::canvas_tests::type_mask_tools_ignore_paths) |
+            test(=tools::type_tool::canvas_tests::vertical_type_caret_selection_and_arrows_follow_the_columns))
+        run: |
+          set -euo pipefail
+          args=(--profile ci --locked -p photocraft-ui-egui --lib --features photocraft-io/heif -E "$SHARD_UI_FILTER")
+          listing="$RUNNER_TEMP/agent-shard-2-ui.json"
+          cargo nextest --version
+          cargo nextest list --message-format json "${args[@]}" > "$listing"
+          python - "$listing" <<'PY'
+          import hashlib
+          import json
+          import sys
+          from pathlib import Path
+
+          cases = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))["rust-suites"]["photocraft-ui-egui"]["testcases"]
+          names = sorted(name for name, case in cases.items() if not case["ignored"] and case["filter-match"]["status"] == "matches")
+          digest = hashlib.sha256(("\n".join(names) + "\n").encode()).hexdigest()
+          if len(names) != 966 or digest != "5bd4c027d72ae1fbc749c3251bc627ffee0dd37f2f3970bc86e2adcfa6333aea":
+              raise SystemExit(f"Historical shard 2 UI inventory mismatch: {len(names)} runnable tests, SHA-256 {digest}")
+          print(f"Historical shard 2 UI inventory verified: {len(names)} tests, SHA-256 {digest}")
+          PY
+          exec cargo nextest run --no-tests fail "${args[@]}"
