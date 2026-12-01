@@ -27,9 +27,16 @@ jobs:
           product_tree=9c0dc98341ccd623fae981c8e78d33dfdce3e145
           git merge-base --is-ancestor "$main" HEAD
           git merge-base --is-ancestor "$head" HEAD
-          git diff --quiet HEAD^ HEAD
+          proof_tip=$(git rev-parse HEAD)
+          no_change_tip=f444ea0e4b3f5163551a0305a3f8e2297285179e
+          test "$(git rev-parse HEAD^)" = "$no_change_tip"
           test "$(git diff --name-only "$product_tree" HEAD)" = .github/workflows/heif-18444-narrow-proof.yml
+          test "$(git diff --name-only "$no_change_tip" HEAD)" = .github/workflows/heif-18444-narrow-proof.yml
+          git diff --quiet "$no_change_tip^" "$no_change_tip"
+          git -c advice.detachedHead=false switch --detach "$no_change_tip"
           excluded=$(python3 scripts/ci-windows-gpu-tests.py --skip-linux HEAD^)
+          git -c advice.detachedHead=false switch --detach "$proof_tip"
+          printf 'No-diff selector revision: %s\n' "$no_change_tip"
           python3 - "$excluded" <<'PY'
           import json
           import subprocess
