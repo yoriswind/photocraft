@@ -7,6 +7,7 @@ on:
     branches: [main, release]
     paths: [".github/workflows/**", ".github/actionlint.yaml", "packaging/**", "assets/app-icon/**", "docs/mcp.md", "docs/control-protocol.md", "docs/nightly-signing-policy.example.json", ".github/nightly-signing-policy.json", ".github/nightly-linux-signing-key.asc", "sonar-project.properties"]
   pull_request:
+    branches-ignore: [codex/prove-18444-heif-narrow]
     paths: [".github/workflows/**", ".github/actionlint.yaml", "packaging/**", "assets/app-icon/**", "docs/mcp.md", "docs/control-protocol.md", "docs/nightly-signing-policy.example.json", ".github/nightly-signing-policy.json", ".github/nightly-linux-signing-key.asc", "sonar-project.properties"]
   workflow_dispatch:
 

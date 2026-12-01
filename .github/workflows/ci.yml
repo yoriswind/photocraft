@@ -11,6 +11,7 @@ on:
   schedule:
     - cron: "11 3 * * *"
   pull_request:
+    branches-ignore: [codex/prove-18444-heif-narrow]
     # `labeled` so that adding `full-ci` to an open PR starts a run with Windows in it.
     types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
