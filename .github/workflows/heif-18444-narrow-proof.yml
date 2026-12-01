@@ -1,0 +1,85 @@
+name: PhotoCraft narrow HEIF archive proof
+
+on:
+  push:
+    branches: [codex/prove-18444-heif-narrow]
+
+permissions:
+  contents: read
+
+jobs:
+  selection:
+    if: github.repository == 'yoriswind/photocraft' && github.ref == 'refs/heads/codex/prove-18444-heif-narrow' && github.ref_name != github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      excluded: ${{ steps.select.outputs.excluded }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: select
+        shell: bash
+        run: |
+          main=91b4cd689d6af270e21ae5ab4ab56fd27415b096
+          head=f24aff9b24128f7033d52f5a36259d58e4f2cb78
+          product_tree=9c0dc98341ccd623fae981c8e78d33dfdce3e145
+          git merge-base --is-ancestor "$main" HEAD
+          git merge-base --is-ancestor "$head" HEAD
+          git diff --quiet HEAD^ HEAD
+          test "$(git diff --name-only "$product_tree" HEAD)" = .github/workflows/heif-18444-narrow-proof.yml
+          excluded=$(python3 scripts/ci-windows-gpu-tests.py --skip-linux HEAD^)
+          python3 - "$excluded" <<'PY'
+          import json
+          import subprocess
+          import sys
+
+          excluded = sys.argv[1].split()
+          meta = json.loads(subprocess.check_output(["cargo", "metadata", "--no-deps", "--format-version", "1"]))
+          packages = {pkg["name"]: pkg for pkg in meta["packages"]}
+          assert len(excluded) == len(set(excluded)) == 28
+          assert packages.keys() - set(excluded) == {"photocraft-gpu", "photocraft-io"}
+          assert {"heif", "corpus"} <= packages["photocraft-io"]["features"].keys()
+          print("Selected only photocraft-gpu and photocraft-io")
+          print("Excluded:", " ".join(excluded))
+          PY
+          printf 'excluded=%s\n' "$excluded" >> "$GITHUB_OUTPUT"
+          printf 'Proof checkout: %s; product tree: %s\n' "$(git rev-parse HEAD)" "$product_tree"
+
+  gate:
+    needs: selection
+    uses: storytold/craft-common-actions/.github/workflows/gate.yml@d60572a04066dca07fbf5a772c51c513d3c601a1
+    with:
+      os: '["ubuntu-24.04"]'
+      packages: >-
+        libxkbcommon-dev libwayland-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev
+        libgtk-3-dev mesa-vulkan-drivers libvulkan1
+      craft-fonts-ref: cc9269cd8d8258785dac603fba3122e5d2556795
+      dev-debug: "0"
+      cache-version: v2
+      cache-save-on-dispatch: false
+      cache-workspace-crates: true
+      timeout-minutes: 100
+      env: |
+        PHOTOCRAFT_FULL_SWEEP=0
+        PHOTOCRAFT_NO_PRINT=1
+        LPDEST=photocraft-no-such-printer
+        CARGO_PROFILE_TEST_STRIP=symbols
+        PHOTOCRAFT_CI_EXCLUDE=${{ needs.selection.outputs.excluded }}
+        PHOTOCRAFT_CORPUS_TESTS=1
+        RAYON_NUM_THREADS=4
+      archive-command: |
+        set -euo pipefail
+        cargo xtask-gate archive --gpu-shard
+        for shard in $(seq 1 "$GATE_SHARDS"); do
+          printf 'Produced shard %s from %s\n' "$shard" "$(git rev-parse HEAD)"
+          sha256sum "$NEXTEST_ARCHIVE_DIR/$shard/$NEXTEST_ARCHIVE_NAME"
+        done
+      test-shards: 4
+      shard-archives: true
+      shard-command: |
+        set -euo pipefail
+        printf 'Consuming shard %s at %s\n' "$GATE_SHARD" "$(git rev-parse HEAD)"
+        sha256sum "$NEXTEST_ARCHIVE_FILE"
+        bash scripts/ci-test-shard.sh --gpu-shard
