@@ -1,0 +1,168 @@
+diff --git a/crates/algo/src/segment/quick.rs b/crates/algo/src/segment/quick.rs
+index 87e4b5ac3..9cfd587ec 100644
+--- a/crates/algo/src/segment/quick.rs
++++ b/crates/algo/src/segment/quick.rs
+@@ -116,0 +117 @@ pub fn quick_select(sampler: &dyn Sampler, canvas: Rect, points: &[(f32, f32)],
++/// Read only the next window so a larger speculative read cannot delay the preview.
+@@ -124 +125,3 @@ pub fn quick_select_cancellable(
+-    quick_select_batched_cancellable::<true>(sampler, canvas, points, size, &Tuning::default(), SPECULATE, cancelled).map(|(region, _)| region)
++    // This switch is only in the private benchmark checkout. Both timings use one executable.
++    let batch = if std::env::var_os("PHOTOCRAFT_10540_WINDOW_BATCH").as_deref() == Some(std::ffi::OsStr::new("4")) { SPECULATE } else { 1 };
++    quick_select_batched_cancellable::<true>(sampler, canvas, points, size, &Tuning::default(), batch, cancelled).map(|(region, _)| region)
+diff --git a/crates/algo/src/segment/quick_ramp_tests.rs b/crates/algo/src/segment/quick_ramp_tests.rs
+index 5910107ac..9573f7a66 100644
+--- a/crates/algo/src/segment/quick_ramp_tests.rs
++++ b/crates/algo/src/segment/quick_ramp_tests.rs
+@@ -148,0 +149,36 @@ fn a_click_on_red_1_selects_red_1_alone() {
++#[test]
++fn preview_keeps_the_same_grown_cut_and_can_stop_after_sampling() {
++    use super::{RgbImage, Tuning, quick_select_batched, quick_select_cancellable};
++    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
++
++    struct CountWindows<'a> {
++        source: CutSampler<'a>,
++        sampled: AtomicUsize,
++    }
++
++    impl Sampler for CountWindows<'_> {
++        fn rgba(&self, rect: Rect) -> Vec<[f32; 4]> {
++            self.source.rgba(rect)
++        }
++
++        fn rgb_scaled(&self, rect: Rect, step: usize) -> RgbImage {
++            self.sampled.fetch_add(1, Relaxed);
++            self.source.rgb_scaled(rect, step)
++        }
++    }
++
++    let layer = Layer { composite: false };
++    let points = [(120.0, 400.0)];
++    let size = 30.0;
++    let (expected, needed) = quick_select_batched::<true>(&CutSampler(&layer), CANVAS, &points, size, &Tuning::default(), super::SPECULATE).unwrap();
++    assert!(needed > 1, "the selected ramp reaches the first window's edge");
++    let sampler = CountWindows { source: CutSampler(&layer), sampled: AtomicUsize::new(0) };
++    let preview = quick_select_cancellable(&sampler, CANVAS, &points, size, &|| false).unwrap();
++    assert_eq!((preview.bbox, preview.mask), (expected.bbox, expected.mask));
++    assert_eq!(sampler.sampled.swap(0, Relaxed), needed);
++
++    let cancelled = || sampler.sampled.load(Relaxed) != 0;
++    assert!(quick_select_cancellable(&sampler, CANVAS, &points, size, &cancelled).is_none());
++    assert_eq!(sampler.sampled.load(Relaxed), 1);
++}
++
+diff --git a/crates/ui-egui/src/dialogs/select_mask_ui.rs b/crates/ui-egui/src/dialogs/select_mask_ui.rs
+index 90b26b377..8bc53638f 100644
+--- a/crates/ui-egui/src/dialogs/select_mask_ui.rs
++++ b/crates/ui-egui/src/dialogs/select_mask_ui.rs
+@@ -234,0 +235,2 @@ impl SelectMaskSource for PcSelectMaskSource {
++            #[cfg(test)]
++            let traced = std::env::var_os("PHOTOCRAFT_10540_TRACE").is_some() && !job.edits.is_empty();
+@@ -237,0 +240,2 @@ impl SelectMaskSource for PcSelectMaskSource {
++                    #[cfg(test)]
++                    let compute_ns = started.elapsed().as_nanos();
+@@ -245,0 +250,4 @@ impl SelectMaskSource for PcSelectMaskSource {
++                    #[cfg(test)]
++                    if traced {
++                        println!("quick10540 worker compute_ns={compute_ns} total_ns={}", started.elapsed().as_nanos());
++                    }
+@@ -531,0 +540,12 @@ fn compute(job: Job, cancel: &Cancel) -> Result<Computed, String> {
++    #[cfg(test)]
++    let traced = std::env::var_os("PHOTOCRAFT_10540_TRACE").is_some() && !job.edits.is_empty();
++    #[cfg(test)]
++    let (mut previous, mut durations) = (Instant::now(), [0_u128; 6]);
++    #[cfg(test)]
++    let mut mark = |phase: usize| {
++        if traced {
++            let now = Instant::now();
++            durations[phase] = now.duration_since(previous).as_nanos();
++            previous = now;
++        }
++    };
+@@ -540,0 +561,2 @@ fn compute(job: Job, cancel: &Cancel) -> Result<Computed, String> {
++    #[cfg(test)]
++    mark(0);
+@@ -563,0 +586,2 @@ fn compute(job: Job, cancel: &Cancel) -> Result<Computed, String> {
++        #[cfg(test)]
++        mark(1);
+@@ -564,0 +589,2 @@ fn compute(job: Job, cancel: &Cancel) -> Result<Computed, String> {
++        #[cfg(test)]
++        mark(2);
+@@ -569,0 +596,2 @@ fn compute(job: Job, cancel: &Cancel) -> Result<Computed, String> {
++        #[cfg(test)]
++        mark(3);
+@@ -579,0 +608,2 @@ fn compute(job: Job, cancel: &Cancel) -> Result<Computed, String> {
++    #[cfg(test)]
++    mark(4);
+@@ -580,0 +611,6 @@ fn compute(job: Job, cancel: &Cancel) -> Result<Computed, String> {
++    #[cfg(test)]
++    mark(5);
++    #[cfg(test)]
++    if traced {
++        println!("quick10540 compute_ns[proxy,edit_setup,apply_edit,mask_reduce,refine_setup,refine]={durations:?}");
++    }
+diff --git a/crates/ui-egui/src/dialogs/select_mask_ui/tests.rs b/crates/ui-egui/src/dialogs/select_mask_ui/tests.rs
+index 7274ffed7..cce0c8bf6 100644
+--- a/crates/ui-egui/src/dialogs/select_mask_ui/tests.rs
++++ b/crates/ui-egui/src/dialogs/select_mask_ui/tests.rs
+@@ -40,0 +41,6 @@ fn ui(app: &mut PhotocraftApp, v: Value) -> Value {
++fn brush_size(app: &mut PhotocraftApp, size: f64) {
++    // JSON fields in one request are independent. Set the tool before changing its own size.
++    assert_eq!(ui(app, json!({"tool": "brush"}))["tool"], "brush");
++    assert_eq!(ui(app, json!({"size": size}))["size"].as_f64(), Some(size));
++}
++
+@@ -139 +145 @@ fn targeted_mask_edits_survive_quality_change_undo_and_redo() {
+-    ui(&mut app, json!({"tool": "brush", "size": 1}));
++    brush_size(&mut app, 1.0);
+@@ -168 +174,2 @@ fn brush_replay_commits_the_same_full_selection_at_each_quality() {
+-        ui(&mut app, json!({"highQuality": high_quality, "tool": "brush", "size": 18}));
++        ui(&mut app, json!({"highQuality": high_quality}));
++        brush_size(&mut app, 18.0);
+@@ -388 +395,2 @@ fn changing_preview_quality_during_a_real_time_stroke_preserves_the_pending_edit
+-    ui(&mut app, json!({"view": "marchingAnts", "realTime": true, "tool": "brush", "size": 18}));
++    ui(&mut app, json!({"view": "marchingAnts", "realTime": true}));
++    brush_size(&mut app, 18.0);
+@@ -684,0 +693,43 @@ fn a_document_edit_clears_the_old_ants() {
++
++/// Matched performance fixture for the maintainer's original Low Quality Preview endpoint.
++#[test]
++#[ignore = "run in a paired release performance comparison"]
++fn quick_selection_low_preview_24mp_timing() {
++    use std::io::{BufWriter, Write};
++
++    let mut app = app_sized(6000, 4000);
++    open(&mut app).unwrap();
++    ui(&mut app, json!({"highQuality": false}));
++    frames(&mut app, 2);
++    let warm = ui(&mut app, json!({"waitPreview": true}));
++    assert_eq!(warm["proxyScale"], 4);
++    assert_eq!(warm["selectedProxyPixels"], 25);
++    assert_eq!(warm["previewReady"], true);
++
++    let stroke = json!({"stroke": {"points": [[4500.0, 2000.0], [4875.0, 2000.0]]}});
++    let start = std::time::Instant::now();
++    ui(&mut app, stroke);
++    frames(&mut app, 1);
++    let preview = ui(&mut app, json!({"waitPreview": true}));
++    let elapsed = start.elapsed();
++    assert_eq!(preview["proxyScale"], 4);
++    assert_eq!(preview["previewReady"], true);
++    assert_eq!(cached_edits(&app), Some(1));
++    let pixels = preview["selectedProxyPixels"].as_u64().unwrap();
++    assert!(pixels > 25);
++    let cache = lock(&src(&app).shared.cache);
++    let selection = cache.as_ref().unwrap().base.base.as_ref().expect("full-size cached selection");
++    assert_eq!(selection.default_pixel(), vec![0.0], "the bounded mask accounts for all nonzero coverage");
++    let bounds = selection.content_bounds();
++    assert!(!bounds.is_empty() && app.session.active().unwrap().doc.bounds().contains_rect(&bounds));
++    let path = std::env::var_os("PHOTOCRAFT_10540_MASK_FILE").expect("scratch mask destination");
++    let mut output = BufWriter::new(std::fs::File::create(path).unwrap());
++    for coordinate in [bounds.x0, bounds.y0, bounds.x1, bounds.y1] {
++        output.write_all(&coordinate.to_le_bytes()).unwrap();
++    }
++    for coverage in photocraft_algo::selection::mask_from_surface(Some(selection), bounds) {
++        output.write_all(&coverage.to_bits().to_le_bytes()).unwrap();
++    }
++    output.flush().unwrap();
++    println!("quick10540 elapsed_ns={} pixels={pixels}", elapsed.as_nanos());
++}

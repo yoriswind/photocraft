@@ -1,4 +1,4 @@
-name: "Quick Selection #10540 preview cut parity"
+name: "Quick Selection #10540 one-build Windows preview proof"
 
 on:
   push:
@@ -8,11 +8,14 @@ permissions:
   contents: read
 
 jobs:
-  preview-order:
+  one-build-windows:
     if: github.repository == 'yoriswind/photocraft'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    runs-on: windows-latest
+    timeout-minutes: 65
     env:
+      PHOTOCRAFT_NO_PRINT: "1"
+      CARGO_TARGET_DIR: 'D:\q10540'
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
       CARGO_TERM_COLOR: never
       CARGO_PROFILE_RELEASE_OPT_LEVEL: "3"
       CARGO_PROFILE_RELEASE_LTO: "off"
@@ -23,14 +26,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Check exact preview cuts and cancellation
-        run: |
-          set -euo pipefail
-          patch="$GITHUB_WORKSPACE/scripts/quick-selection-10540/preview-order.patch"
-          echo "7984fc26040c9575ab636cb0ad8badd0df246eba12bce5fac711ce0835ead6a4  $patch" | sha256sum -c -
-          git worktree add --detach "$RUNNER_TEMP/quick10540-preview-order" 7d66a0014c93ffa771c9a71223e619be86718758
-          cd "$RUNNER_TEMP/quick10540-preview-order"
-          git apply --index "$patch"
-          test "$(git write-tree)" = '92240e62a7d3289b1d37fd93dafd481ee7be736a'
-          git diff --cached --check
-          cargo test --locked --release -p photocraft-algo --lib 'segment::quick::'
+      - name: Compare window policies and run the exact preview controls
+        shell: pwsh
+        run: ./scripts/quick-selection-10540/windows-single.ps1
