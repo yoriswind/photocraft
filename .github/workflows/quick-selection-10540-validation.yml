@@ -4,6 +4,7 @@ name: PhotoCraft Agent Link Windows shard 6/6
 on:
   push:
     branches: ['codex/validate-agent-17983-18905']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -31,6 +32,38 @@ jobs:
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c
         with:
           egress-policy: audit
+          allowed-endpoints: >-
+            *.amazontrust.com:80
+            *.blob.core.windows.net:443
+            esm.ubuntu.com:443
+            motd.ubuntu.com:443
+            *.crates.io:443
+            *.github.com:443
+            *.githubusercontent.com:443
+            *.microsoft.com:443
+            *.rust-lang.org:443
+            *.ubuntu.com:80
+            *.ubuntu.com:443
+            api.github.com:443
+            archive.ubuntu.com:80
+            archive.ubuntu.com:443
+            azure.archive.ubuntu.com:80
+            azure.archive.ubuntu.com:443
+            crates.io:443
+            ftp.tu-chemnitz.de:443
+            github.com:443
+            index.crates.io:443
+            *.dotsrc.org:443
+            *.kernel.org:443
+            mirrors.dotsrc.org:443
+            mirrors.edge.kernel.org:443
+            objects.githubusercontent.com:443
+            packages.microsoft.com:443
+            release-assets.githubusercontent.com:443
+            security.ubuntu.com:80
+            security.ubuntu.com:443
+            static.crates.io:443
+            static.rust-lang.org:443
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -152,6 +185,8 @@ jobs:
           set -euo pipefail
           sum=$(sha256sum "$NEXTEST_ARCHIVE_FILE")
           test "${sum%% *}" = "$ARCHIVE_SHA256"
+          rustc -vV
+          cargo nextest --version
           mkdir -p "$PROOF_RECEIPT_DIR"
           set +e
           bash scripts/ci-test-shard.sh 2>&1 | tee "$PROOF_RECEIPT_DIR/shard.log"
@@ -177,12 +212,20 @@ jobs:
           ansi = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
           result = re.compile(
               r"^\s*(PASS|FAIL|TIMEOUT|FLAKY|LEAK)\s*\[\s*([0-9.]+)s\]\s*"
-              r"\(\s*\d+\s*/\s*\d+\s*\)\s+photocraft-ui-egui\s+(\S+)\s*$"
+              r"\(\s*(\d+)\s*/\s*(\d+)\s*\)\s+photocraft-ui-egui\s+(\S+)\s*$"
           )
           for line in ansi.sub("", log).splitlines():
               match = result.fullmatch(line)
-              if match and match[3] in expected:
-                  expected[match[3]].append({"outcome": match[1], "seconds": float(match[2])})
+              if match and match[5] in expected:
+                  record = {
+                      "outcome": match[1],
+                      "seconds": float(match[2]),
+                      "ordinal": int(match[3]),
+                      "shard_test_count": int(match[4]),
+                  }
+                  # Nextest repeats failed progress lines verbatim in its recap.
+                  if record not in expected[match[5]]:
+                      expected[match[5]].append(record)
           missing = [case for case, records in expected.items() if len(records) != 1]
           receipt = {
               "case": os.environ["PROOF_CASE"],
