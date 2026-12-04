@@ -56,7 +56,7 @@ fn selection_moves(app: &PhotocraftApp) -> bool {
 /// unless selected pixels float, what it moves whole (the layers linked to them and everything inside a group, so a
 /// group does not snap to its own layers' starting edges), the type layer being edited (a paragraph-box handle drag
 /// does not snap to the text it resizes, #6819), the layers of the open Free Transform and the shape layers the shape
-/// scale box or a corner widget is pressing.
+/// scale box or a corner widget is pressing. Path Selection also excludes its own shape and unmeasured layer targets.
 pub(crate) fn moving_set(app: &PhotocraftApp) -> Vec<LayerId> {
     let mut set = Vec::new();
     if moves_as_move_tool(app)
@@ -79,6 +79,22 @@ pub(crate) fn moving_set(app: &PhotocraftApp) -> Vec<LayerId> {
     }
     if let Some(t) = app.ui.transform.as_ref() {
         set.extend(crate::transform_tool::moving_layers(t));
+    }
+    if app.ui.tool == Tool::PathSelection
+        && let Some(st) = app.session.active()
+    {
+        // A saved or work path has no layer of its own. The Path Selection drag snaps to
+        // visible, unlocked layers, with artboard bounds and hidden descendants left out.
+        let doc = &st.doc;
+        if let Some(layer) = st.active_layer.and_then(|id| doc.layer(id))
+            && matches!(layer.content, photocraft_doc::LayerContent::Shape(_))
+            && crate::vector_ui::selected_document_path(app).is_none()
+        {
+            set.push(layer.id);
+        }
+        set.extend(doc.walk().into_iter().filter_map(|(path, _, layer)| {
+            (layer.artboard().is_some() || doc.locks_at(&path).any() || !doc.shown_at(&path)).then_some(layer.id)
+        }));
     }
     set.extend(crate::shape_controls::pressed_layers(app));
     set

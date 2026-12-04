@@ -2,10 +2,15 @@ use super::overlay::selected_saved_path_index;
 use super::paths_panel::{PathEntry, PathRow, path_rows};
 use super::pen::pen_commit;
 use super::{Affine, Document, LayerContent, Path, PhotocraftApp, Tool, Value, json};
+use crate::canvas::snap_ui;
 use crate::direct_select::PathRef;
-use craft::behavior::kurbo::Point as EditPoint;
+use craft::behavior::geometry::{SnapKind, SnapKinds};
+use craft::behavior::kurbo::{CubicBez, Point as EditPoint, Rect, Shape, Vec2};
 use craft::draw::ui::pen::{EditPath, EditSubpath, Knot as EditKnot};
+use craft::keymap::{Mods, Platform};
+use craft::ui::canvas::{ToolContext, snap_tolerance};
 use craft::ui::runtime::env::{Label, UnitKind, Units};
+use photocraft_doc::{LayerId, vector::LiveShape};
 
 /// The path that path commands act on without a name: the one selected in the Paths panel, else
 /// the work path while it is shown (not after Make Selection hid it, #6079), else the selected
@@ -548,6 +553,78 @@ fn path_selection_offset(start: [f64; 2], end: [f64; 2]) -> Option<[f64; 2]> {
     Some([dx.round(), dy.round()])
 }
 
+/// Snap the measured single-path cases. Shape layers with baked rotation may have no live
+/// geometry, so use upright live rectangles and ellipses and leave other shape moves alone.
+fn path_selection_snap_bounds(app: &PhotocraftApp, doc: &Document) -> Option<Rect> {
+    let (target, path) = target_path_ref(app)?;
+    let [outline] = path.subpaths.as_slice() else { return None };
+    if !outline.closed || path.inverted || !crate::direct_select::writable(app, &target) {
+        return None;
+    }
+    match target {
+        PathRef::Saved(_) => {}
+        PathRef::Layer(id) => {
+            let st = app.session.active()?;
+            let path = doc.path_of(LayerId(id))?;
+            let LayerContent::Shape(shape) = &doc.layer_at(&path)?.content else { return None };
+            if st.selected_layers().len() > 1
+                || shape.use_aligned_rendering
+                || !matches!(shape.live, Some(LiveShape::Ellipse { .. } | LiveShape::Rect { .. }))
+                || (1..path.len()).any(|depth| doc.layer_at(&path[..depth]).is_some_and(|layer| layer.artboard().is_some()))
+            {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    outline
+        .segments()
+        .into_iter()
+        .map(|points| {
+            let [a, b, c, d] = points.map(|p| EditPoint::new(p.x, p.y));
+            CubicBez::new(a, b, c, d).bounding_box()
+        })
+        .reduce(|a, b| a.union(b))
+        .filter(|r| r.is_finite() && r.width() > 0.0 && r.height() > 0.0)
+}
+
+/// The same whole-pixel offset feeds the live outline, its readout and the release command.
+fn path_selection_drag_offset(app: &PhotocraftApp, drag: &PathSelectionDrag, end: [f64; 2], mods: Mods, cx: &ToolContext<'_>) -> Option<[f64; 2]> {
+    let raw = path_selection_offset(drag.start, end).filter(|o| o.iter().all(|v| v.is_finite()))?;
+    let snapped = || {
+        if app.current_zoom() != 1.0 || !drag.owner.as_ref().is_some_and(|owner| owner.valid(app)) {
+            return None;
+        }
+        let idx = app.session.active_index()?;
+        let bounds = path_selection_snap_bounds(app, &app.session.active()?.doc)?;
+        let options = snap_ui::snap(app, idx).options();
+        if !options.on {
+            return None;
+        }
+        let view = cx.space()?.view;
+        let tolerance = snap_tolerance(&view, mods, Platform::current(), options.suspend, false)?;
+        let mut delta = Vec2::new(end[0] - drag.start[0], end[1] - drag.start[1]);
+        let kinds = SnapKinds::ALL.without(SnapKind::Grid).without(SnapKind::Selection);
+        let targets = snap_ui::targets(app, idx, &snap_ui::moving_set(app));
+        // The shared solver includes its boundary. For Path Selection a gap of exactly eight
+        // screen points stays unsnapped. The guide drawing is handled separately from this drag.
+        let (pull, _) = targets.snap_rect_of(bounds + delta, tolerance.next_down(), kinds);
+        if mods.shift && !drag.mods.shift {
+            // Preserve the effective endpoint's axis. A diagonal constraint needs a different
+            // snap decision from the independent x and y corrections.
+            match (delta.x == 0.0, delta.y == 0.0) {
+                (false, true) => delta.x += pull.x,
+                (true, false) => delta.y += pull.y,
+                _ => return None,
+            }
+        } else {
+            delta += pull;
+        }
+        Some([delta.x.round(), delta.y.round()])
+    };
+    Some(snapped().unwrap_or(raw))
+}
+
 pub(super) fn path_selection_readout(units: &Units, [dx, dy]: [f64; 2]) -> Vec<(Label, String)> {
     let x_arrow = if dx < 0.0 { "←" } else { "→" };
     let y_arrow = if dy < 0.0 { "↑" } else { "↓" };
@@ -573,6 +650,8 @@ pub(crate) struct PathSelectionDrag {
     pub start: [f64; 2],
     /// The pointer's last document point.
     pub last: [f64; 2],
+    /// The effective whole-pixel offset the last pass showed.
+    offset: Option<[f64; 2]>,
     /// The modifiers held at the press; the cursor keeps them for the drag.
     pub mods: craft::keymap::Mods,
     /// What the press targeted; a drag whose owner is no longer valid shows and commits nothing.
@@ -622,39 +701,42 @@ fn doc_point(pointer: &craft::ui::canvas::ToolPointer, cx: &craft::ui::canvas::T
 }
 
 impl PathSelectionPass<'_> {
-    fn show_drag_readout(&self, drag: &PathSelectionDrag, cx: &mut craft::ui::canvas::ToolContext<'_>) {
-        let Some(offset) = path_selection_offset(drag.start, drag.last).filter(|o| o.iter().all(|v| v.is_finite())) else { return };
-        let can_move = self.scope.with_app(|app| {
+    fn show_drag(&mut self, mods: Mods, cx: &mut ToolContext<'_>) {
+        let Some(drag) = self.tool.drag.as_mut() else { return };
+        let previous = drag.offset;
+        drag.offset = self.scope.with_app(|app| {
             if !drag.owner.as_ref().is_some_and(|owner| owner.valid(app)) {
-                return false;
+                return None;
             }
             let target = target_path_ref(app).map(|(target, _)| target).or_else(|| {
                 let st = app.session.active()?;
                 let tol = crate::path_components::press_tolerance(app);
                 pick_shape_at(&st.doc, drag.start, tol).map(|layer| PathRef::Layer(layer.0))
             });
-            target.is_some_and(|target| crate::direct_select::writable(app, &target))
+            if !target.is_some_and(|target| crate::direct_select::writable(app, &target)) {
+                return None;
+            }
+            path_selection_drag_offset(app, drag, drag.last, mods, cx)
         });
-        if can_move {
+        if let Some(offset) = drag.offset {
             cx.readout(path_selection_readout(&cx.units(), offset));
+        } else if previous.is_some() {
+            cx.readout(Vec::new());
         }
     }
 }
 
 impl craft::ui::canvas::CanvasTool for PathSelectionPass<'_> {
     fn each_pass(&mut self, cx: &mut craft::ui::canvas::ToolContext<'_>) {
-        if cx.gesture_id().is_some()
-            && let Some(owner) = self.tool.drag.as_ref().and_then(|drag| drag.owner.as_ref())
-            && !self.scope.with_app(|app| owner.valid(app))
-        {
-            // A stationary gesture can keep its last readout in the host. Clear its rows if its owner changed.
-            cx.readout(Vec::new());
+        // Modifier changes also affect a stationary pointer.
+        if cx.gesture_id().is_some() && !cx.pointer_moved() {
+            self.show_drag(cx.mods, cx);
         }
     }
 
     fn press(&mut self, pointer: &craft::ui::canvas::ToolPointer, cx: &mut craft::ui::canvas::ToolContext<'_>) -> craft::ui::canvas::ToolAction {
         let Some(at) = doc_point(pointer, cx) else { return craft::ui::canvas::ToolAction::Ignored };
-        self.tool.drag = Some(PathSelectionDrag { start: at, last: at, mods: pointer.mods, owner: None });
+        self.tool.drag = Some(PathSelectionDrag { start: at, last: at, offset: None, mods: pointer.mods, owner: None });
         self.tool.events.push(PathSelectionEvent::Press { at, shift: pointer.mods.shift });
         craft::ui::canvas::ToolAction::Claimed
     }
@@ -662,15 +744,22 @@ impl craft::ui::canvas::CanvasTool for PathSelectionPass<'_> {
     fn drag(&mut self, pointer: &craft::ui::canvas::ToolPointer, cx: &mut craft::ui::canvas::ToolContext<'_>) {
         if let (Some(d), Some(at)) = (&mut self.tool.drag, doc_point(pointer, cx)) {
             d.last = at;
-        }
-        if let Some(d) = &self.tool.drag {
-            self.show_drag_readout(d, cx);
+            self.show_drag(pointer.mods, cx);
         }
     }
 
     fn release(&mut self, pointer: &craft::ui::canvas::ToolPointer, cx: &mut craft::ui::canvas::ToolContext<'_>) {
         let Some(d) = self.tool.drag.take() else { return };
-        let end = doc_point(pointer, cx).unwrap_or(d.last);
+        let mut end = doc_point(pointer, cx).unwrap_or(d.last);
+        if let Some(offset) = self.scope.with_app(|app| path_selection_drag_offset(app, &d, end, pointer.mods, cx))
+            && Some(offset) != path_selection_offset(d.start, end)
+        {
+            // A drag snapped to where it began must neither pick a layer nor add a History step.
+            if offset == [0.0, 0.0] {
+                return;
+            }
+            end = [d.start[0] + offset[0], d.start[1] + offset[1]];
+        }
         self.tool.events.push(PathSelectionEvent::Release { start: d.start, end, owner: d.owner });
     }
 
@@ -732,7 +821,7 @@ pub(crate) fn path_selection_preview(app: &PhotocraftApp, doc: &Document) -> Opt
     if app.session.active().is_none_or(|st| st.doc.id != doc.id) {
         return None;
     }
-    let [dx, dy] = path_selection_offset(d.start, d.last).filter(|o| o.iter().all(|v| v.is_finite()))?;
+    let [dx, dy] = d.offset?;
     if let Some((r, path)) = crate::path_components::moved_selected(app, [dx, dy]) {
         return Some((preview_kind(app, doc, r, &path)?, path));
     }
@@ -803,3 +892,7 @@ pub fn path_selection_finish(app: &mut PhotocraftApp, start: [f64; 2], end: [f64
         PathRef::TypePath(_) | PathRef::Pen => return,
     };
 }
+
+#[cfg(test)]
+#[path = "path_selection_drag_snap_tests.rs"]
+mod path_selection_drag_snap_tests;
