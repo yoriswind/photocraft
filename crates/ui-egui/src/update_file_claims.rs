@@ -463,8 +463,8 @@ impl UpdateFileOwnership {
     pub fn reserve_save(&self, path: &str, previous: Option<&UpdateDocumentClaim>, mode: UpdateSaveMode) -> io::Result<UpdateDestinationClaim> {
         let (resolved, parent) = resolve(path)?;
         let name = ordinary_name(&resolved)?.to_uppercase();
-        // A draft created by the receiver has its own lease. Later saves reuse that live
-        // claim for the same file, while opening other existing files stays restricted.
+        // Recognize the receiver's own draft during the scope and name-lease checks.
+        // Saving a draft still requires a different, unused destination.
         let saved_copy = previous.is_some_and(|claim| claim.receiver_draft && self.same_scope(claim.owner()) && claim.resolved == resolved);
         {
             let registry = self.0.lock().map_err(|_| io::Error::other("the update file registry stopped"))?;
