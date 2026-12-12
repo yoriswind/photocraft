@@ -303,7 +303,8 @@ fn text_becomes_outline_shapes_or_warns_without_a_font() {
     assert_eq!(d.layers[0].name, "II", "the text names its group");
     let LayerContent::Group(g) = &d.layers[0].content else { panic!("{:?}", d.layers[0].content.kind_name()) };
     assert!(g.children.iter().all(|l| matches!(l.content, LayerContent::Shape(_))));
-    let dark = (0..120).filter(|&x| px(d, x, 30)[3] > 0.5).count();
+    let rendered = photocraft_compose::flatten(d);
+    let dark = (0..120).filter(|&x| rendered.get(x, 30)[3] > 0.5).count();
     assert!(dark > 4, "glyph strokes cross the middle row: {dark}");
 }
 
