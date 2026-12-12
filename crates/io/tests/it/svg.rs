@@ -318,7 +318,10 @@ fn size_comes_from_the_viewbox_and_huge_drawings_shrink_to_fit() {
     assert!(r.warnings.iter().any(|w| w.contains("scaled")), "{:?}", r.warnings);
     // The right half is still the right half.
     let (w, h) = (d.size.width as i32, d.size.height as i32);
-    assert!(px(d, w / 4, h / 2)[3] < 0.01 && px(d, 3 * w / 4, h / 2)[3] > 0.99);
+    let y = h / 2;
+    let alpha_at = |x| photocraft_compose::render(d, photocraft_geom::Rect::from_xywh(x, y, 1, 1)).get(x, y)[3];
+    assert!(alpha_at(w / 4) < 0.01, "the left half stays transparent");
+    assert!(alpha_at(3 * w / 4) > 0.99, "the right half stays opaque");
 }
 
 fn nested(depth: usize) -> String {
