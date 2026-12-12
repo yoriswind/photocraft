@@ -120,7 +120,7 @@ fn accepted_off_canvas_pixels_and_depths_are_preserved() {
         assert_eq!(reference.depth, crate::pixels::sample_for_depth(depth));
         let expected = photocraft_compose::render(&reference, rect);
         let expected_wide = wide_samples(&reference);
-        assert!(expected_wide.chunks_exact(4).any(|pixel| pixel[3] > 0.0), "{depth}-bit reference must contain off-canvas pixels");
+        assert!(expected_wide.as_chunks::<4>().0.iter().any(|pixel| pixel[3] > 0.0), "{depth}-bit reference must contain off-canvas pixels");
         for compression in Compression::ALL {
             let compressed;
             let file = if compression == Compression::Raw {
