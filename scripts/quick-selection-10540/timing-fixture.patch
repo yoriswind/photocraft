@@ -1,0 +1,58 @@
+diff --git a/crates/ui-egui/src/dialogs/select_mask_ui/tests.rs b/crates/ui-egui/src/dialogs/select_mask_ui/tests.rs
+--- a/crates/ui-egui/src/dialogs/select_mask_ui/tests.rs
++++ b/crates/ui-egui/src/dialogs/select_mask_ui/tests.rs
+@@ -690,3 +690,54 @@
+     follow(&mut app);
+     assert_eq!(ants_k(&app), 0);
+ }
++
++/// Matched performance fixture for the maintainer's Low Quality Preview endpoint.
++#[test]
++#[ignore = "run in a paired release performance comparison"]
++fn quick_selection_low_preview_24mp_timing() {
++    let mut app = app_sized(6000, 4000);
++    open(&mut app).unwrap();
++    ui(&mut app, json!({"highQuality": false}));
++    frames(&mut app, 2);
++    let warm = ui(&mut app, json!({"waitPreview": true}));
++    let scale = warm["proxyScale"].as_u64().unwrap();
++    let before = warm["selectedProxyPixels"].as_u64().unwrap();
++    assert_eq!(scale, 4);
++    assert_eq!(before, 25);
++    assert_eq!(warm["previewReady"], true);
++    assert!(warm["previewError"].is_null());
++    assert_eq!(warm["tool"], "quick");
++    assert_eq!(warm["size"].as_f64(), Some(30.0));
++    assert_eq!(warm["mode"], "add");
++    assert_eq!(warm["sampleAllLayers"], false);
++    assert_eq!(recorded(&app), (0, 0));
++    let document = app.session.active().unwrap();
++    let revision = document.revision;
++    let history_steps = document.history.past_len();
++    assert_eq!(cached_revision(&app), Some(revision));
++    assert_eq!(cached_edits(&app), Some(0));
++
++    let points = [[4500.0, 2000.0], [4875.0, 2000.0]];
++    let stroke = json!({"stroke": {"points": points}});
++    let start = std::time::Instant::now();
++    ui(&mut app, stroke);
++    frames(&mut app, 1);
++    let preview = ui(&mut app, json!({"waitPreview": true}));
++    let elapsed = start.elapsed();
++    assert_eq!(preview["proxyScale"].as_u64(), Some(scale));
++    assert_eq!(preview["previewReady"], true);
++    assert!(preview["previewError"].is_null());
++    let after = preview["selectedProxyPixels"].as_u64().unwrap();
++    assert!(after > before);
++    assert_eq!(cached_edits(&app), Some(1));
++    assert_eq!(cached_revision(&app), Some(revision));
++    assert_eq!(recorded(&app), (1, 0));
++    assert_eq!(commit_params(&app)["edits"], json!([{"tool": "quick", "points": points, "size": 30.0, "mode": "add", "sampleAllLayers": false}]));
++    let document = app.session.active().unwrap();
++    assert_eq!(document.revision, revision, "preview does not commit an edit");
++    assert_eq!(document.history.past_len(), history_steps);
++    println!(
++        "quick_selection_low_preview_24mp elapsed_ns={} proxy_scale={scale} selected_before={before} selected_after={after}",
++        elapsed.as_nanos()
++    );
++}

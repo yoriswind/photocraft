@@ -1,0 +1,960 @@
+diff --git a/crates/algo/src/segment.rs b/crates/algo/src/segment.rs
+index 3545e9ebd56e06db1f0b7748f1577510f8956b22..592ae20243602e550323dd96a1cf6473073e8f06 100644
+--- a/crates/algo/src/segment.rs
++++ b/crates/algo/src/segment.rs
+@@ -285,6 +285,8 @@ pub fn contrast_beta(img: &RgbImage) -> f32 {
+ pub const FREE: u8 = 0;
+ pub const HARD_FG: u8 = 1;
+ pub const HARD_BG: u8 = 2;
++/// A free cell outside a trial subgraph. Its incident edges are absent from that trial.
++const OMITTED: u8 = u8::MAX;
+ 
+ /// Binary labelling of a grid by one min cut (Boykov & Jolly 2001):
+ /// minimises `Σ D_p(l_p) + Σ_{p~q} [l_p ≠ l_q] γ e^{-β‖z_p−z_q‖²} / dist(p,q)` over the
+@@ -312,7 +314,7 @@ pub fn grid_cut_cancellable(
+     weight: impl Fn(f32) -> f32,
+     cancel: &dyn Fn() -> bool,
+ ) -> Option<Vec<bool>> {
+-    grid_cut_impl::<true>(img, cost_fg, cost_bg, fixed, weight, cancel, false)
++    grid_cut_impl::<true, false>(img, cost_fg, cost_bg, fixed, weight, cancel, false)
+ }
+ 
+ /// [`grid_cut_cancellable`] solved with Boykov–Kolmogorov instead of push/relabel: faster when
+@@ -326,17 +328,17 @@ pub fn grid_cut_bk_cancellable(
+     weight: impl Fn(f32) -> f32,
+     cancel: &dyn Fn() -> bool,
+ ) -> Option<Vec<bool>> {
+-    grid_cut_impl::<true>(img, cost_fg, cost_bg, fixed, weight, cancel, true)
++    grid_cut_impl::<true, false>(img, cost_fg, cost_bg, fixed, weight, cancel, true)
+ }
+ 
+ mod edge_starts;
+ 
+ // The const parameter also runs the previous full scan in before/after workflow tests.
+ fn grid_cut_weighted<const OPTIMIZED: bool>(img: &RgbImage, cost_fg: &[f32], cost_bg: &[f32], fixed: &[u8], weight: impl Fn(f32) -> f32) -> Vec<bool> {
+-    grid_cut_impl::<OPTIMIZED>(img, cost_fg, cost_bg, fixed, weight, &|| false, false).unwrap_or_default()
++    grid_cut_impl::<OPTIMIZED, false>(img, cost_fg, cost_bg, fixed, weight, &|| false, false).unwrap_or_default()
+ }
+ 
+-fn grid_cut_impl<const OPTIMIZED: bool>(
++fn grid_cut_impl<const OPTIMIZED: bool, const OMIT_EDGES: bool>(
+     img: &RgbImage,
+     cost_fg: &[f32],
+     cost_bg: &[f32],
+@@ -384,7 +386,7 @@ fn grid_cut_impl<const OPTIMIZED: bool>(
+                 continue;
+             }
+             let j = (ny as usize) * img.w + nx as usize;
+-            if OPTIMIZED && idx[i] == u32::MAX && idx[j] == u32::MAX {
++            if (OMIT_EDGES && (fixed[i] == OMITTED || fixed[j] == OMITTED)) || (OPTIMIZED && idx[i] == u32::MAX && idx[j] == u32::MAX) {
+                 continue;
+             }
+             let wt = weight(d2(a, img.px[j])) / len;
+diff --git a/crates/algo/src/segment/quick.rs b/crates/algo/src/segment/quick.rs
+index ca824942ec4c79f99ef3fc00a42cdb7e8722f611..8755de196c85c1963a89fd145f77a13068cd03da 100644
+--- a/crates/algo/src/segment/quick.rs
++++ b/crates/algo/src/segment/quick.rs
+@@ -135,6 +135,19 @@ pub fn quick_select(sampler: &dyn Sampler, canvas: Rect, points: &[(f32, f32)],
+     quick_select_with(sampler, canvas, points, size, &Tuning::default())
+ }
+ 
++/// Quick Selection for a preview job that may be replaced by a newer request.
++/// Read only the next window so a larger speculative read cannot delay the preview.
++pub fn quick_select_cancellable(
++    sampler: &dyn Sampler,
++    canvas: Rect,
++    points: &[(f32, f32)],
++    size: f32,
++    tuning: &Tuning,
++    cancelled: &(dyn Fn() -> bool + Sync),
++) -> Option<Region> {
++    quick_select_batched_cancellable::<true, true>(sampler, canvas, points, size, tuning, 1, cancelled).map(|(region, _)| region)
++}
++
+ /// [`quick_select`] with explicit model constants.
+ pub fn quick_select_with(sampler: &dyn Sampler, canvas: Rect, points: &[(f32, f32)], size: f32, t: &Tuning) -> Option<Region> {
+     quick_select_using::<true>(sampler, canvas, points, size, t)
+@@ -154,7 +167,19 @@ pub(super) fn quick_select_batched<const OPTIMIZED: bool>(
+     t: &Tuning,
+     batch: usize,
+ ) -> Option<(Region, usize)> {
+-    if points.is_empty() || canvas.is_empty() {
++    quick_select_batched_cancellable::<OPTIMIZED, false>(sampler, canvas, points, size, t, batch, &|| false)
++}
++
++fn quick_select_batched_cancellable<const OPTIMIZED: bool, const PREVIEW: bool>(
++    sampler: &dyn Sampler,
++    canvas: Rect,
++    points: &[(f32, f32)],
++    size: f32,
++    t: &Tuning,
++    batch: usize,
++    cancelled: &(dyn Fn() -> bool + Sync),
++) -> Option<(Region, usize)> {
++    if points.is_empty() || canvas.is_empty() || cancelled() {
+         return None;
+     }
+     let r = size.max(1.0) / 2.0;
+@@ -178,7 +203,7 @@ pub(super) fn quick_select_batched<const OPTIMIZED: bool>(
+     // Index of the smallest window kept so far in this batch: larger ones stop cutting.
+     let kept = std::sync::atomic::AtomicUsize::new(usize::MAX);
+     let attempt = |index: usize, margin: i32| -> Attempt {
+-        let cancel = || kept.load(std::sync::atomic::Ordering::Relaxed) < index;
++        let cancel = || cancelled() || kept.load(std::sync::atomic::Ordering::Relaxed) < index;
+         if cancel() {
+             return Attempt::Cancelled;
+         }
+@@ -197,7 +222,9 @@ pub(super) fn quick_select_batched<const OPTIMIZED: bool>(
+             return Attempt::Cancelled;
+         }
+         let inner = [window.x0 > canvas.x0, window.y0 > canvas.y0, window.x1 < canvas.x1, window.y1 < canvas.y1];
+-        let Some((low, trimmed)) = select_working_using::<OPTIMIZED>(&img, &seeds, rw, points.len() == 1, t, &cancel) else { return Attempt::Cancelled };
++        let Some((low, trimmed)) = select_working_using::<OPTIMIZED, PREVIEW>(&img, &seeds, rw, points.len() == 1, t, &cancel) else {
++            return Attempt::Cancelled;
++        };
+         let touches = |side: usize| match side {
+             0 => (0..lh).any(|y| low[y * lw]),
+             1 => (0..lw).any(|x| low[x]),
+@@ -227,6 +254,9 @@ pub(super) fn quick_select_batched<const OPTIMIZED: bool>(
+         };
+         #[cfg(target_arch = "wasm32")]
+         let results: Vec<Attempt> = batch.iter().enumerate().map(|(i, &m)| attempt(i, m)).collect();
++        if cancelled() {
++            return None;
++        }
+         for result in results {
+             sizes += 1;
+             match result {
+@@ -299,16 +329,16 @@ pub(super) fn margins_to_try(margin: i32, bbox: Rect, canvas: Rect, count: usize
+ /// selected; returns the selection and, for a single click that was trimmed back to its own
+ /// footprint, that flag (see [`select_working_using`] and [`click_disc`]).
+ pub fn select_working(img: &RgbImage, seeds: &[bool], radius: f32, t: &Tuning) -> Vec<bool> {
+-    select_working_using::<true>(img, seeds, radius, false, t, &|| false).map(|(lab, _)| lab).unwrap_or_default()
++    select_working_using::<true, false>(img, seeds, radius, false, t, &|| false).map(|(lab, _)| lab).unwrap_or_default()
+ }
+ 
+-fn select_working_using<const OPTIMIZED: bool>(
++fn select_working_using<const OPTIMIZED: bool, const PREVIEW: bool>(
+     img: &RgbImage,
+     seeds: &[bool],
+     radius: f32,
+     click: bool,
+     t: &Tuning,
+-    cancel: &dyn Fn() -> bool,
++    cancel: &(dyn Fn() -> bool + Sync),
+ ) -> Option<(Vec<bool>, bool)> {
+     let (w, h) = (img.w, img.h);
+     let d = crate::selection::edt(seeds, w, h);
+@@ -320,7 +350,7 @@ fn select_working_using<const OPTIMIZED: bool>(
+     if cancel() {
+         return None;
+     }
+-    let mut lab = cut_levels::<OPTIMIZED>(img, &fixed, &cost_fg, &weight, 1.0, t.direct_px.max(1024), cancel)?;
++    let mut lab = cut_levels::<OPTIMIZED, PREVIEW>(img, &fixed, &cost_fg, &weight, 1.0, t.direct_px.max(1024), cancel)?;
+     // A click that never reached anything beyond its own grown footprint keeps the brush footprint.
+     // `grow` is what prices "is this object worth taking" (the cut either pays the ring around the
+     // grown footprint or takes the object), it is not part of what a plain click selects: with the
+@@ -421,19 +451,31 @@ const BAND: f32 = 3.0;
+ /// problem (colours averaged, pixel costs summed, cut weights doubled since a coarse side spans two
+ /// fine ones) gives a boundary, and the full-size cut is redone only within `BAND` of it. Seeds
+ /// stay foreground.
+-fn cut_levels<const OPTIMIZED: bool>(
++fn cut_levels<const OPTIMIZED: bool, const PREVIEW: bool>(
+     img: &RgbImage,
+     fixed: &[u8],
+     cost_fg: &[f32],
+-    weight: &dyn Fn(f32) -> f32,
++    weight: &(dyn Fn(f32) -> f32 + Sync),
+     scale: f32,
+     direct_px: usize,
+-    cancel: &dyn Fn() -> bool,
++    cancel: &(dyn Fn() -> bool + Sync),
+ ) -> Option<Vec<bool>> {
+     let (w, h) = (img.w, img.h);
+-    let zeros = vec![0.0f32; w * h];
+     if w * h <= direct_px || w < 8 || h < 8 {
+-        return super::grid_cut_impl::<OPTIMIZED>(img, cost_fg, &zeros, fixed, |d2| scale * weight(d2), cancel, false);
++        #[cfg(not(target_arch = "wasm32"))]
++        if PREVIEW
++            && OPTIMIZED
++            && w * h >= 32 * 1024
++            && w >= 8
++            && h >= 8
++            && let Some(foreground) = uniform_cut_in_quadrants(img, cost_fg, fixed, weight, scale, cancel)
++        {
++            return Some(fixed.iter().map(|&cell| cell == HARD_FG || (cell == FREE && foreground)).collect());
++        }
++        if cancel() {
++            return None;
++        }
++        return super::grid_cut_impl::<OPTIMIZED, false>(img, cost_fg, &vec![0.0; w * h], fixed, |d2| scale * weight(d2), cancel, false);
+     }
+     let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+     let coarse_img = img.downsample(2);
+@@ -448,7 +490,7 @@ fn cut_levels<const OPTIMIZED: bool>(
+             }
+         }
+     }
+-    let coarse = cut_levels::<OPTIMIZED>(&coarse_img, &cfix, &ccost, weight, scale * 2.0, direct_px, cancel)?;
++    let coarse = cut_levels::<OPTIMIZED, PREVIEW>(&coarse_img, &cfix, &ccost, weight, scale * 2.0, direct_px, cancel)?;
+     if cancel() {
+         return None;
+     }
+@@ -478,7 +520,107 @@ fn cut_levels<const OPTIMIZED: bool>(
+             }
+         })
+         .collect();
+-    super::grid_cut_impl::<OPTIMIZED>(img, cost_fg, &zeros, &banded, |d2| scale * weight(d2), cancel, false)
++    super::grid_cut_impl::<OPTIMIZED, false>(img, cost_fg, &vec![0.0; w * h], &banded, |d2| scale * weight(d2), cancel, false)
++}
++
++/// A uniform cut of the free cells pays zero for every dropped edge. If it is optimal in
++/// each quadrant after removing only edges between free cells, the sum of those minima
++/// is a lower bound on the original graph and the cut attains it. The trials penalize
++/// the proposed label slightly, so the original uniform cut wins even against a tie.
++#[cfg(not(target_arch = "wasm32"))]
++fn uniform_cut_in_quadrants(
++    img: &RgbImage,
++    cost_fg: &[f32],
++    fixed: &[u8],
++    weight: &(dyn Fn(f32) -> f32 + Sync),
++    scale: f32,
++    cancel: &(dyn Fn() -> bool + Sync),
++) -> Option<bool> {
++    use rayon::prelude::*;
++    use std::sync::atomic::{AtomicBool, Ordering};
++
++    // Keep terminal folding and the margin well apart at f32 precision.
++    const MAX_TRIAL_CAPACITY: f32 = 4.0;
++    let n = img.w.checked_mul(img.h)?;
++    if cancel()
++        || [img.px.len(), cost_fg.len(), fixed.len()].iter().any(|&len| len != n)
++        || rayon::current_num_threads() < 2
++        || ![0.0, f32::INFINITY].into_iter().map(|d2| scale * weight(d2)).all(|capacity| (0.0..=MAX_TRIAL_CAPACITY).contains(&capacity))
++        || !img.px.iter().flatten().all(|sample| sample.is_finite())
++    {
++        return None;
++    }
++    const TRIAL_MARGIN: f32 = 0.0001;
++    let (w, h) = (img.w as i32, img.h as i32);
++    let canvas = Rect::new(0, 0, w, h);
++    // Choose the cheaper uniform label to try. A failed trial still runs the full cut.
++    let mut foreground_cost = 0.0f64;
++    let mut background_cost = 0.0f64;
++    for (i, &cell) in fixed.iter().enumerate() {
++        if cell == FREE {
++            if !(TRIAL_MARGIN..=MAX_TRIAL_CAPACITY).contains(&cost_fg[i]) {
++                return None;
++            }
++            foreground_cost += f64::from(cost_fg[i]);
++            continue;
++        }
++        if cell != HARD_FG {
++            return None;
++        }
++        let (x, y) = ((i % img.w) as i32, (i / img.w) as i32);
++        for (dx, dy, length) in super::NB {
++            for (nx, ny) in [(x + dx, y + dy), (x - dx, y - dy)] {
++                if canvas.contains(nx, ny) {
++                    let j = ny as usize * img.w + nx as usize;
++                    if fixed[j] == FREE {
++                        background_cost += f64::from(scale * weight(super::d2(img.px[i], img.px[j])) / length);
++                    }
++                }
++            }
++        }
++    }
++    let foreground = foreground_cost < background_cost;
++    let (mx, my) = (w / 2, h / 2);
++    let quadrants = [Rect::new(0, 0, mx, my), Rect::new(mx, 0, w, my), Rect::new(0, my, mx, h), Rect::new(mx, my, w, h)];
++    let failed = AtomicBool::new(false);
++    quadrants
++        .into_par_iter()
++        .all(|cut| {
++            let stopped = || failed.load(Ordering::Relaxed) || cancel();
++            if stopped() {
++                return false;
++            }
++            // Keep fixed neighbors across each boundary, with their terminal labels flipped
++            // only when proving the opposite cut. Drop only crossing free/free links.
++            let halo = cut.inflate(1).intersect(&canvas);
++            let len = halo.width() as usize * halo.height() as usize;
++            let mut tile = RgbImage { w: halo.width() as usize, h: halo.height() as usize, px: Vec::with_capacity(len) };
++            let mut costs = Vec::with_capacity(len);
++            let mut cells = Vec::with_capacity(len);
++            for y in halo.y0..halo.y1 {
++                for x in halo.x0..halo.x1 {
++                    let i = y as usize * img.w + x as usize;
++                    let inside = x >= cut.x0 && x < cut.x1 && y >= cut.y0 && y < cut.y1;
++                    tile.px.push(img.px[i]);
++                    costs.push(if foreground { cost_fg[i] + TRIAL_MARGIN } else { cost_fg[i] - TRIAL_MARGIN });
++                    cells.push(match fixed[i] {
++                        FREE if !inside => super::OMITTED,
++                        HARD_FG if foreground => super::HARD_BG,
++                        cell => cell,
++                    });
++                }
++            }
++            let zeros = vec![0.0; len];
++            let (fg, bg) = if foreground { (&zeros, &costs) } else { (&costs, &zeros) };
++            let proven = costs.iter().zip(&cells).all(|(&cost, &cell)| cell != FREE || (cost.is_finite() && cost >= 0.0))
++                && super::grid_cut_impl::<true, true>(&tile, fg, bg, &cells, |d2| scale * weight(d2), &stopped, false)
++                    .is_some_and(|mask| mask.iter().zip(&cells).all(|(&selected, &cell)| !selected || cell == HARD_FG));
++            if !proven {
++                failed.store(true, Ordering::Relaxed);
++            }
++            proven
++        })
++        .then_some(foreground)
+ }
+ 
+ /// Pixels within `radius` (working pixels) of the polyline `pts`, plus each point's own pixel.
+diff --git a/crates/algo/src/segment/quick_ramp_tests.rs b/crates/algo/src/segment/quick_ramp_tests.rs
+index f7b533f4d3202e22218146ff9d422bbbd1ea55c0..f714547e18e2e7c3cf73485cf9758e50f4c447ac 100644
+--- a/crates/algo/src/segment/quick_ramp_tests.rs
++++ b/crates/algo/src/segment/quick_ramp_tests.rs
+@@ -8,6 +8,52 @@ use photocraft_geom::Rect;
+ use super::{CutSampler, quick_select};
+ use crate::segment::{Region, Sampler};
+ 
++#[cfg(not(target_arch = "wasm32"))]
++#[test]
++fn quadrant_certificate_matches_uniform_full_cuts_and_falls_back_on_a_mixed_cut() {
++    use super::{Tuning, stroke_mask, uniform_cut_in_quadrants};
++    use crate::segment::{FREE, HARD_FG, RgbImage, grid_cut_impl};
++
++    let (w, h) = (588, 400);
++    let image = RgbImage { w, h, px: vec![[0.15, 0.35, 0.75]; w * h] };
++    let radius = 7.5;
++    let seeds = stroke_mask(&[(200.0, 200.0), (387.5, 200.0)], radius, w, h);
++    let distances = crate::selection::edt(&seeds, w, h);
++    let t = Tuning::default();
++    let grow = t.grow + t.grow_frac * radius;
++    let fixed: Vec<u8> = distances.iter().map(|&d| if d <= grow { HARD_FG } else { FREE }).collect();
++    let zeros = vec![0.0; w * h];
++    let weight = |d2: f32| t.floor + 1.0 / (1.0 + (d2.sqrt() / t.sigma).powf(t.k));
++    let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
++    pool.install(|| {
++        for (area, foreground) in [(t.area, false), (t.area / 4.0, true)] {
++            let costs: Vec<f32> = distances.iter().map(|&d| area * (1.0 + t.dist * (d - grow).max(0.0).powf(t.pow))).collect();
++            let original = grid_cut_impl::<true, false>(&image, &costs, &zeros, &fixed, weight, &|| false, false).unwrap();
++            assert!(original.iter().zip(&fixed).all(|(&selected, &cell)| selected == (cell == HARD_FG || foreground)));
++            assert_eq!(uniform_cut_in_quadrants(&image, &costs, &fixed, &weight, 1.0, &|| false), Some(foreground));
++            assert_eq!(uniform_cut_in_quadrants(&image, &costs, &fixed, &weight, 1.0, &|| true), None);
++        }
++        let mut mixed = image;
++        // An object larger than the seed joins it, with an inexpensive boundary against
++        // the rest of the image. Neither uniform label can certify its cut.
++        for y in 170..230 {
++            for x in 185..405 {
++                mixed.px[y * w + x] = [0.9, 0.1, 0.1];
++            }
++        }
++        let costs: Vec<f32> = distances.iter().map(|&d| t.area * (1.0 + t.dist * (d - grow).max(0.0).powf(t.pow))).collect();
++        assert_eq!(uniform_cut_in_quadrants(&mixed, &costs, &fixed, &weight, 1.0, &|| false), None);
++        let mixed_cut = grid_cut_impl::<true, false>(&mixed, &costs, &zeros, &fixed, weight, &|| false, false).unwrap();
++        assert!(mixed_cut[185 * w + 200]);
++        assert!(!mixed_cut[100 * w + 100]);
++
++        // With much larger custom capacities the trial margin can round away in f32.
++        // Use the unchanged solver for that case.
++        let large_weight = |_| 303.0862;
++        assert_eq!(uniform_cut_in_quadrants(&mixed, &costs, &fixed, &large_weight, 1.0, &|| false), None);
++    });
++}
++
+ /// The issue's layer: 800 × 600, transparent but for red 1 (100,100–300,250), red 2
+ /// (500,100–600,200) and the grey ramp at y 350–450 (ten 40 px blocks from x 100, values 100,
+ /// 105, …, 145). `composite` puts it over white, as the document's composite reads.
+@@ -100,6 +146,45 @@ fn a_click_on_red_1_selects_red_1_alone() {
+     assert_eq!(r.at(120, 400), 0.0, "the ramp stays unselected");
+ }
+ 
++#[test]
++fn preview_keeps_the_same_grown_cut_and_can_stop_after_sampling() {
++    use super::{RgbImage, Tuning, quick_select_batched, quick_select_cancellable};
++    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
++
++    struct CountWindows<'a> {
++        source: CutSampler<'a>,
++        sampled: AtomicUsize,
++    }
++
++    impl Sampler for CountWindows<'_> {
++        fn rgba(&self, rect: Rect) -> Vec<[f32; 4]> {
++            self.source.rgba(rect)
++        }
++
++        fn rgb_scaled(&self, rect: Rect, step: usize) -> RgbImage {
++            self.sampled.fetch_add(1, Relaxed);
++            self.source.rgb_scaled(rect, step)
++        }
++    }
++
++    let layer = Layer { composite: false };
++    let points = [(120.0, 400.0)];
++    let size = 30.0;
++    let sampler = CountWindows { source: CutSampler(&layer), sampled: AtomicUsize::new(0) };
++    for float in [false, true] {
++        let tuning = Tuning::for_depth(float);
++        let (expected, needed) = quick_select_batched::<true>(&CutSampler(&layer), CANVAS, &points, size, &tuning, super::SPECULATE).unwrap();
++        assert!(needed > 1, "the selected ramp reaches the first window's edge");
++        let preview = quick_select_cancellable(&sampler, CANVAS, &points, size, &tuning, &|| false).unwrap();
++        assert_eq!((preview.bbox, preview.mask), (expected.bbox, expected.mask));
++        assert_eq!(sampler.sampled.swap(0, Relaxed), needed);
++    }
++
++    let cancelled = || sampler.sampled.load(Relaxed) != 0;
++    assert!(quick_select_cancellable(&sampler, CANVAS, &points, size, &Tuning::default(), &cancelled).is_none());
++    assert_eq!(sampler.sampled.load(Relaxed), 1);
++}
++
+ #[test]
+ fn the_composite_reads_as_before() {
+     // Opaque everywhere: the cut sampler changes nothing, the ramp was already whole.
+diff --git a/crates/engine-core/src/select_mask_edits.rs b/crates/engine-core/src/select_mask_edits.rs
+index 22793a43d32e7419814587fad9ccea6f21a5ae32..3b49a4fac9d535775ab5809c4222175b8121ebcc 100644
+--- a/crates/engine-core/src/select_mask_edits.rs
++++ b/crates/engine-core/src/select_mask_edits.rs
+@@ -11,7 +11,7 @@
+ use std::collections::BTreeSet;
+ 
+ use photocraft_algo::matting;
+-use photocraft_algo::segment::{grabcut, subject};
++use photocraft_algo::segment::{grabcut, quick, subject};
+ use photocraft_algo::selection::{self as sel, Region, SelectionMode, combine_region};
+ use photocraft_doc::{Document, LayerId};
+ use photocraft_geom::Rect;
+@@ -253,6 +253,16 @@ fn invert(base: Option<&Surface>, canvas: Rect) -> Option<Surface> {
+ /// sampling tools reading `layer` (or the composite with Sample All Layers). A tool that finds
+ /// nothing leaves the selection as it was, as the same tools do outside Select and Mask.
+ pub fn apply_one(doc: &Document, layer: Option<LayerId>, base: Option<Surface>, edit: &SelectionEdit) -> Option<Surface> {
++    apply_one_with_cancel(doc, layer, base, edit, None)
++}
++
++fn apply_one_with_cancel(
++    doc: &Document,
++    layer: Option<LayerId>,
++    base: Option<Surface>,
++    edit: &SelectionEdit,
++    cancelled: Option<&(dyn Fn() -> bool + Sync)>,
++) -> Option<Surface> {
+     let canvas = doc.bounds();
+     let combine = |region: Option<Region>, m: SelectionMode| match region {
+         Some(r) => combine_region(base.as_ref(), Some(&r), m),
+@@ -269,7 +279,13 @@ pub fn apply_one(doc: &Document, layer: Option<LayerId>, base: Option<Surface>,
+     };
+     match edit {
+         SelectionEdit::Quick { points, size, add, sample_all_layers } => {
+-            let region = with_doc_sampler(doc, layer, *sample_all_layers, |smp, doc| quick_select(smp, doc, points, *size));
++            let region = with_doc_sampler(doc, layer, *sample_all_layers, |smp, doc| match cancelled {
++                Some(cancelled) => {
++                    let tuning = quick::Tuning::for_depth(doc.depth == photocraft_color::SampleType::F32);
++                    quick::quick_select_cancellable(smp, doc.bounds(), points, *size, &tuning, cancelled)
++                }
++                None => quick_select(smp, doc, points, *size),
++            });
+             combine(region, mode(*add))
+         }
+         SelectionEdit::Brush { points, size, hardness, add } => paint(matting::brush_surface(points, *size, *hardness, canvas), *add),
+@@ -294,9 +310,33 @@ pub fn apply_one(doc: &Document, layer: Option<LayerId>, base: Option<Surface>,
+ /// A run of Inverts is one Invert or none (pairs cancel exactly), so thousands of them cost at
+ /// most one pass each between other edits (the #8783 review).
+ pub fn apply(doc: &Document, layer: Option<LayerId>, base: Option<Surface>, edits: &[SelectionEdit]) -> Option<Surface> {
++    apply_with_cancel(doc, layer, base, edits, None).flatten()
++}
++
++/// Apply the same edits for a preview. The outer `None` indicates cancellation.
++pub fn apply_cancellable(
++    doc: &Document,
++    layer: Option<LayerId>,
++    base: Option<Surface>,
++    edits: &[SelectionEdit],
++    cancelled: &(dyn Fn() -> bool + Sync),
++) -> Option<Option<Surface>> {
++    apply_with_cancel(doc, layer, base, edits, Some(cancelled))
++}
++
++fn apply_with_cancel(
++    doc: &Document,
++    layer: Option<LayerId>,
++    base: Option<Surface>,
++    edits: &[SelectionEdit],
++    cancelled: Option<&(dyn Fn() -> bool + Sync)>,
++) -> Option<Option<Surface>> {
+     let mut sel = base;
+     let mut invert = false;
+     for e in edits {
++        if cancelled.is_some_and(|cancelled| cancelled()) {
++            return None;
++        }
+         if *e == SelectionEdit::Invert {
+             invert = !invert;
+             continue;
+@@ -304,12 +344,12 @@ pub fn apply(doc: &Document, layer: Option<LayerId>, base: Option<Surface>, edit
+         if std::mem::take(&mut invert) {
+             sel = apply_one(doc, layer, sel, &SelectionEdit::Invert);
+         }
+-        sel = apply_one(doc, layer, sel, e);
++        sel = apply_one_with_cancel(doc, layer, sel, e, cancelled);
+     }
+     if invert {
+         sel = apply_one(doc, layer, sel, &SelectionEdit::Invert);
+     }
+-    sel
++    (!cancelled.is_some_and(|cancelled| cancelled())).then_some(sel)
+ }
+ 
+ #[cfg(test)]
+diff --git a/crates/ui-egui/src/dialogs/select_mask_ui.rs b/crates/ui-egui/src/dialogs/select_mask_ui.rs
+index 3bbd5ab86505984d9d4508f32479c035fed0472c..488b9cad55b003de91ea1afd0be2bbe92e1e0656 100644
+--- a/crates/ui-egui/src/dialogs/select_mask_ui.rs
++++ b/crates/ui-egui/src/dialogs/select_mask_ui.rs
+@@ -51,10 +51,9 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+     m.lock().unwrap_or_else(PoisonError::into_inner)
+ }
+ 
+-/// The selection after the first `edits` (document coordinates) on the copy reduced by `k`.
++/// The full-resolution selection after the first `edits`, reusable across preview qualities.
+ #[derive(Clone)]
+ struct BaseCache {
+-    k: u32,
+     /// The document revision the base was computed from.
+     revision: u64,
+     edits: Vec<Value>,
+@@ -65,6 +64,7 @@ struct BaseCache {
+ #[derive(Clone)]
+ struct Cache {
+     base: BaseCache,
++    k: u32,
+     proxy: Arc<Document>,
+ }
+ 
+@@ -421,33 +421,6 @@ fn run_held_ok(app: &mut PhotocraftApp, id: DialogId) {
+     }
+ }
+ 
+-/// `e` (document coordinates) on the copy reduced by `k`: points, sizes and rectangles scale by
+-/// `1 / k`.
+-fn scale_edit(e: &Value, k: u32) -> Value {
+-    let k = f64::from(k.max(1));
+-    let mut e = e.clone();
+-    let Some(o) = e.as_object_mut() else { return e };
+-    let scale = |v: &mut Value| {
+-        if let Some(n) = v.as_f64() {
+-            *v = json!(n / k);
+-        }
+-    };
+-    if let Some(pts) = o.get_mut("points").and_then(Value::as_array_mut) {
+-        for p in pts.iter_mut().filter_map(Value::as_array_mut) {
+-            p.iter_mut().for_each(scale);
+-        }
+-    }
+-    for key in ["point", "rect"] {
+-        if let Some(a) = o.get_mut(key).and_then(Value::as_array_mut) {
+-            a.iter_mut().for_each(scale);
+-        }
+-    }
+-    if let Some(size) = o.get("size").and_then(Value::as_f64) {
+-        o.insert("size".into(), json!((size / k).max(1.0)));
+-    }
+-    e
+-}
+-
+ /// Count selected pixels without allocating a canvas-sized mask. Missing tiles use the surface's
+ /// default value, including an inverted selection whose default is selected.
+ fn selected_pixels(selection: Option<&Surface>, area: Rect) -> usize {
+@@ -498,6 +471,65 @@ fn with_engine_cancel<T>(_cancel: &Cancel, run: impl FnOnce(&JobCtx) -> T) -> T
+     run(&JobCtx::new())
+ }
+ 
++/// Reduce coverage by its maximum in each proxy pixel so thin edits remain visible.
++/// A zero-default selection can restrict the work to the blocks touched by stored tiles.
++fn reduced_selection(surface: &Surface, canvas: Rect, k: u32, cancelled: impl Fn() -> bool) -> Result<Surface, String> {
++    if k <= 1 {
++        return Ok(surface.clone());
++    }
++    let default = surface.default_pixel();
++    let outside = default.first().copied().unwrap_or(0.0).clamp(0.0, 1.0);
++    let mut out = Surface::with_default(surface.format(), &default);
++    let area = if outside > 0.0 { canvas } else { surface.tile_bounds().intersect(&canvas) };
++    if area.is_empty() {
++        return Ok(out);
++    }
++    let bounds = Rect::new(
++        ((area.x0 - canvas.x0) as u32 / k) as i32,
++        ((area.y0 - canvas.y0) as u32 / k) as i32,
++        ((area.x1 - canvas.x0) as u32).div_ceil(k) as i32,
++        ((area.y1 - canvas.y0) as u32).div_ceil(k) as i32,
++    );
++    let (w, h) = (bounds.width() as usize, bounds.height() as usize);
++    let len = w.checked_mul(h).filter(|&n| n <= PROXY_SIDE * PROXY_SIDE).ok_or("selection preview is too large")?;
++    let mut coverage = vec![0.0_f32; len];
++    // A nonzero default contributes wherever a block includes pixels outside stored tiles.
++    let mut stored = if outside > 0.0 { vec![0_u64; len] } else { Vec::new() };
++    for (coord, _) in surface.tiles() {
++        if cancelled() {
++            return Err(CANCELLED.into());
++        }
++        let tile = coord.rect().intersect(&canvas);
++        if tile.is_empty() {
++            continue;
++        }
++        let values = photocraft_algo::selection::mask_from_surface(Some(surface), tile);
++        for (y, row) in values.chunks_exact(tile.width() as usize).enumerate() {
++            let oy = ((tile.y0 - canvas.y0) as u32 + y as u32) / k - bounds.y0 as u32;
++            for (x, value) in row.iter().enumerate() {
++                let ox = ((tile.x0 - canvas.x0) as u32 + x as u32) / k - bounds.x0 as u32;
++                let i = oy as usize * w + ox as usize;
++                coverage[i] = coverage[i].max(*value);
++                if let Some(n) = stored.get_mut(i) {
++                    *n += 1;
++                }
++            }
++        }
++    }
++    for (i, count) in stored.into_iter().enumerate() {
++        let (x, y) = ((i % w) as u64, (i / w) as u64);
++        let k = u64::from(k);
++        let width = u64::from(canvas.width()).saturating_sub(x * k).min(k);
++        let height = u64::from(canvas.height()).saturating_sub(y * k).min(k);
++        if count < width * height {
++            coverage[i] = coverage[i].max(outside);
++        }
++    }
++    out.write_region(bounds, &coverage);
++    out.prune();
++    Ok(out)
++}
++
+ /// The preview of `job`: the edits applied (from where the cache left off), the edge refined and the result shown as
+ /// the recipe says.
+ fn compute(job: Job, cancel: &Cancel) -> Result<Computed, String> {
+@@ -505,34 +537,46 @@ fn compute(job: Job, cancel: &Cancel) -> Result<Computed, String> {
+         return Err(CANCELLED.into());
+     }
+     let k = job.k.max(1);
+-    let proxy = match job.cache.as_ref().filter(|c| c.base.k == k && c.base.revision == job.revision) {
++    let proxy = match job.cache.as_ref().filter(|c| c.k == k && c.base.revision == job.revision) {
+         Some(c) => Arc::clone(&c.proxy),
+         None => Arc::new(crate::proxy::proxy_document(&job.doc, k)),
+     };
+     let mut doc = (*proxy).clone();
+-    let layer = job.layer.filter(|id| doc.layer(*id).is_some());
++    let layer = job.layer.filter(|id| job.doc.layer(*id).is_some());
+     let mut params = job.params;
+     let start = || {
+-        let mask = layer.and_then(|id| doc.layer(id)).and_then(|l| l.mask.as_ref()).map(|m| m.surface.clone());
+-        if job.target_mask { mask.or_else(|| doc.selection.clone()) } else { doc.selection.clone().or(mask) }
+-    };
+-    let scaled = |list: &[Value]| -> Result<Vec<select_mask_edits::SelectionEdit>, String> {
+-        let list: Vec<Value> = list.iter().map(|e| scale_edit(e, k)).collect();
+-        select_mask_edits::parse(&json!({ "edits": list })).map_err(|e| e.to_string())
++        let mask = layer.and_then(|id| job.doc.layer(id)).and_then(|l| l.mask.as_ref()).map(|m| m.surface.clone());
++        if job.target_mask { mask.or_else(|| job.doc.selection.clone()) } else { job.doc.selection.clone().or(mask) }
+     };
+-    // With no edits yet, the selection Select and Mask starts from is where the first one starts.
+-    let mut base_cache = BaseCache { k, revision: job.revision, edits: Vec::new(), base: start() };
++    let mut base_cache = BaseCache { revision: job.revision, edits: Vec::new(), base: None };
+     if !job.edits.is_empty() {
++        let edits = select_mask_edits::parse(&json!({ "edits": job.edits })).map_err(|e| e.to_string())?;
++        select_mask_edits::check_size(&edits, job.doc.bounds()).map_err(|e| e.to_string())?;
+         // The selection after the edits already applied, when they still lead the list.
+-        let (from, done) = match job.cache.map(|c| c.base).filter(|c| c.k == k && c.revision == job.revision && job.edits.starts_with(&c.edits)) {
++        let reusable = job.cache.map(|c| c.base).filter(|c| {
++            let done = c.edits.len();
++            let invert = &select_mask_edits::SelectionEdit::Invert;
++            // Keep adjacent Inverts in the same apply call so a cancelling pair never
++            // converts the original mask to Gray8 before restoring it.
++            let splits_inverts = done.checked_sub(1).and_then(|last| edits.get(last)) == Some(invert) && edits.get(done) == Some(invert);
++            !c.edits.is_empty() && !splits_inverts && c.revision == job.revision && job.edits.starts_with(&c.edits)
++        });
++        let (from, done) = match reusable {
+             Some(c) => (c.base, c.edits.len()),
+             None => (start(), 0),
+         };
+-        let rest = scaled(job.edits.get(done..).unwrap_or_default())?;
+-        let base = select_mask_edits::apply(&doc, layer, from, &rest);
+-        base_cache = BaseCache { k, revision: job.revision, edits: job.edits.clone(), base: base.clone() };
++        let base = select_mask_edits::apply_cancellable(&job.doc, layer, from, &edits[done..], &|| cancel.is_cancelled()).ok_or(CANCELLED)?;
+         // Nothing selected is an empty selection, not "use the layer mask".
+-        doc.selection = Some(base.unwrap_or_else(|| Surface::new(photocraft_color::PixelFormat::GRAY8)));
++        doc.selection = Some(match &base {
++            Some(selection) => reduced_selection(selection, job.doc.bounds(), k, || cancel.is_cancelled())?,
++            None => Surface::new(photocraft_color::PixelFormat::GRAY8),
++        });
++        // Keep full-size cache storage within the existing selection-edit tile budget.
++        // Oversized results are shown exactly and recomputed if the next preview needs them.
++        let limit = photocraft_raster::stored_tiles_bytes(photocraft_algo::selection::MAX_PAINTED_TILES as u64, &photocraft_color::PixelFormat::GRAY8);
++        if base.as_ref().is_none_or(|mask| photocraft_raster::stored_tiles_bytes(mask.tile_count() as u64, &mask.format()) <= limit) {
++            base_cache = BaseCache { revision: job.revision, edits: job.edits, base };
++        }
+         if let Some(o) = params.as_object_mut() {
+             o.remove("target");
+         }
+@@ -542,7 +586,7 @@ fn compute(job: Job, cancel: &Cancel) -> Result<Computed, String> {
+         return Err(CANCELLED.into());
+     }
+     let shown = shown.ok_or("the preview failed")?;
+-    Ok(Computed { shown, cache: Cache { base: base_cache, proxy } })
++    Ok(Computed { shown, cache: Cache { base: base_cache, k, proxy } })
+ }
+ 
+ #[cfg(test)]
+diff --git a/crates/ui-egui/src/dialogs/select_mask_ui/tests.rs b/crates/ui-egui/src/dialogs/select_mask_ui/tests.rs
+index f551065a0892afaf0b1e6d456ea6eab7741f97ba..0622a0715bae9ce11eae301d85543958c98305b4 100644
+--- a/crates/ui-egui/src/dialogs/select_mask_ui/tests.rs
++++ b/crates/ui-egui/src/dialogs/select_mask_ui/tests.rs
+@@ -8,8 +8,12 @@ fn app_with_selection() -> Box<PhotocraftApp> {
+ }
+ 
+ fn app_sized(w: i32, h: i32) -> Box<PhotocraftApp> {
++    app_sized_depth(w, h, 8)
++}
++
++fn app_sized_depth(w: i32, h: i32, depth: u32) -> Box<PhotocraftApp> {
+     let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());
+-    app.session.execute("file.new", json!({"width": w, "height": h, "depth": 8})).unwrap();
++    app.session.execute("file.new", json!({"width": w, "height": h, "depth": depth})).unwrap();
+     app.session
+         .edit("paint", |doc, _| {
+             let s = doc.layers[0].surface_mut().unwrap();
+@@ -34,6 +38,12 @@ fn ui(app: &mut PhotocraftApp, v: Value) -> Value {
+     try_ui(app, v).unwrap()
+ }
+ 
++fn brush_size(app: &mut PhotocraftApp, size: f64) {
++    // JSON fields in one request are independent. Set the tool before changing its own size.
++    assert_eq!(ui(app, json!({"tool": "brush"}))["tool"], "brush");
++    assert_eq!(ui(app, json!({"size": size}))["size"].as_f64(), Some(size));
++}
++
+ /// The workspace's fields and app facts as the control reply gives them.
+ fn fields(app: &mut PhotocraftApp) -> Value {
+     ui(app, json!({}))
+@@ -122,6 +132,67 @@ fn a_layer_mask_opens_on_the_mask() {
+     assert_eq!(selected(&mut app), 400, "the mask is what is shown");
+ }
+ 
++#[test]
++fn targeted_mask_edits_survive_quality_change_undo_and_redo() {
++    let mut app = app_sized(3600, 120);
++    app.session.execute("layer.new.layer", json!({})).unwrap();
++    app.session.execute("select.rect", json!({"x": 90, "y": 30, "width": 60, "height": 60})).unwrap();
++    app.session.execute("layer.layerMask.revealSelection", json!({})).unwrap();
++    app.session.execute("select.rect", json!({"x": 2700, "y": 30, "width": 3, "height": 3})).unwrap();
++    app.ui.mask_target = true;
++    open(&mut app).unwrap();
++    assert_eq!(selected(&mut app), 400);
++    brush_size(&mut app, 1.0);
++    ui(&mut app, json!({"stroke": {"points": [[1801.5, 31.5]]}}));
++    assert_eq!(selected(&mut app), 401);
++    ui(&mut app, json!({"highQuality": true}));
++    assert_eq!(selected(&mut app), 3601);
++    ui(&mut app, json!({"undo": true}));
++    assert_eq!(selected(&mut app), 3600);
++    ui(&mut app, json!({"highQuality": false}));
++    assert_eq!(selected(&mut app), 400);
++    ui(&mut app, json!({"redo": true}));
++    assert_eq!(selected(&mut app), 401);
++    let steps = app.session.active().unwrap().history.past_len();
++    ui(&mut app, json!({"commit": true}));
++    let st = app.session.active().unwrap();
++    assert_eq!(st.history.past_len(), steps + 1);
++    assert!(st.doc.selection.is_none());
++    let mask = &st.doc.layer(st.active_layer.unwrap()).unwrap().mask.as_ref().unwrap().surface;
++    assert!(mask.sample_channel(1801, 31, 0) >= 0.5);
++    assert!(mask.sample_channel(2700, 30, 0) < 0.5);
++}
++
++#[test]
++fn brush_replay_commits_the_same_full_selection_at_each_quality() {
++    let draw = |high_quality: bool, confirm: bool| {
++        let mut app = app_sized(3600, 120);
++        let before = app.session.active().unwrap();
++        let original = before.doc.selection.clone();
++        let steps = before.history.past_len();
++        open(&mut app).unwrap();
++        ui(&mut app, json!({"highQuality": high_quality}));
++        brush_size(&mut app, 18.0);
++        for points in [[[1700.0, 45.0], [1740.0, 45.0]], [[1790.0, 85.0], [1830.0, 85.0]]] {
++            ui(&mut app, json!({"stroke": {"points": points}}));
++            selected(&mut app);
++        }
++        let command = if confirm { json!({"commit": true}) } else { json!({"cancel": true}) };
++        ui(&mut app, command);
++        let active = app.session.active().unwrap();
++        assert_eq!(active.history.past_len(), steps + usize::from(confirm));
++        if !confirm {
++            assert_eq!(active.doc.selection, original);
++        }
++        active.doc.selection.clone().unwrap()
++    };
++    let low = draw(false, true);
++    let high = draw(true, true);
++    assert!(low.sample_channel(1720, 45, 0) > 0.5);
++    assert_eq!(low, high);
++    draw(true, false);
++}
++
+ /// OK runs `select.refineEdge` with the edits, strokes and settings: one history step, the same
+ /// result as the command with those params, and the workspace closes.
+ #[test]
+@@ -185,13 +256,109 @@ fn high_quality_preview_is_full_size() {
+     assert_eq!(describe(&app).unwrap()["proxyScale"].as_u64(), Some(1));
+ }
+ 
+-/// Edits scale with the reduced copy: points, rectangles and sizes by 1 / k.
+ #[test]
+-fn edits_scale_to_the_reduced_copy() {
+-    let e = json!({"tool": "quick", "points": [[30.0, 60.0]], "size": 30.0, "rect": [3, 6, 9, 12], "point": [15, 3]});
+-    assert_eq!(scale_edit(&e, 3), json!({"tool": "quick", "points": [[10.0, 20.0]], "size": 10.0, "rect": [1.0, 2.0, 3.0, 4.0], "point": [5.0, 1.0]}));
+-    assert_eq!(scale_edit(&json!({"size": 2.0}), 4)["size"], json!(1.0), "never below a pixel");
+-    assert_eq!(scale_edit(&json!("x"), 2), json!("x"));
++fn reduced_selection_keeps_thin_edits_and_sparse_default_coverage() {
++    let format = photocraft_color::PixelFormat::GRAY8;
++    let mut thin = Surface::new(format);
++    thin.write_pixel(129, 132, &[1.0]);
++    let reduced = reduced_selection(&thin, Rect::new(0, 0, 350, 380), 4, || false).unwrap();
++    assert_eq!(reduced.sample_channel(32, 33, 0), 1.0);
++    assert_eq!(reduced.sample_channel(31, 33, 0), 0.0);
++    assert_eq!(selected_pixels(Some(&reduced), Rect::new(0, 0, 88, 95)), 1);
++
++    let mut sparse = Surface::with_default(format, &[1.0]);
++    sparse.fill_rect(Rect::new(0, 0, 5, 5), &[0.0]);
++    sparse.write_pixel(8, 1, &[0.0]);
++    let reduced = reduced_selection(&sparse, Rect::new(0, 0, 6401, 5), 5, || false).unwrap();
++    assert_eq!(reduced.sample_channel(0, 0, 0), 0.0);
++    assert_eq!(reduced.sample_channel(1, 0, 0), 1.0);
++    assert_eq!(reduced.sample_channel(1280, 0, 0), 1.0);
++    assert_eq!(selected_pixels(Some(&reduced), Rect::new(0, 0, 1281, 1)), 1280);
++}
++
++#[test]
++fn preview_cache_keeps_adjacent_inverts_together() {
++    let mut app = app_sized_depth(3300, 60, 16);
++    let (x, y) = (41, 21);
++    let format = photocraft_color::PixelFormat { sample: photocraft_color::SampleType::U16, ..photocraft_color::PixelFormat::GRAY8 };
++    let mut original = Surface::new(format);
++    original.write_pixel(x, y, &[0.4135]);
++    let exact = original.sample_channel(x, y, 0);
++    app.session
++        .edit("soft selection", |doc, _| {
++            doc.selection = Some(original);
++            Ok(())
++        })
++        .unwrap();
++    open(&mut app).unwrap();
++    ui(&mut app, json!({"invert": true}));
++    selected(&mut app);
++    assert_eq!(cached_edits(&app), Some(1));
++    ui(&mut app, json!({"invert": true, "highQuality": true}));
++    selected(&mut app);
++    let cache = lock(&src(&app).shared.cache);
++    let base = cache.as_ref().unwrap().base.base.as_ref().unwrap();
++    assert_eq!(base.sample_channel(x, y, 0).to_bits(), exact.to_bits());
++}
++
++#[test]
++fn quick_selection_at_both_preview_scales_matches_the_committed_mask() {
++    for depth in [8, 16, 32] {
++        check_quick_selection_preview_coverage(depth);
++    }
++}
++
++fn check_quick_selection_preview_coverage(depth: u32) {
++    let mut app = app_sized_depth(3600, 600, depth);
++    app.session
++        .edit("two colors", |doc, _| {
++            let surface = doc.layers[0].surface_mut().unwrap();
++            surface.fill_rect(Rect::new(0, 0, 3600, 600), &[0.0, 0.0, 1.0, 1.0]);
++            surface.fill_rect(Rect::new(1575, 150, 2025, 450), &[1.0, 0.0, 0.0, 1.0]);
++            Ok(())
++        })
++        .unwrap();
++    open(&mut app).unwrap();
++    ui(&mut app, json!({"clearSelection": true, "view": "marchingAnts"}));
++    ui(&mut app, json!({"size": 30, "stroke": {"points": [[1800.0, 300.0]]}}));
++    let mask = |app: &PhotocraftApp, scale: u32| {
++        let ants = &src(app).shared.ants;
++        assert_eq!(ants.reduction(), scale);
++        Arc::clone(&lock(&ants.cell).as_ref().expect("preview selection").0)
++    };
++    assert!(selected(&mut app) > 0);
++    let low = mask(&app, 3);
++    ui(&mut app, json!({"highQuality": true}));
++    assert!(selected(&mut app) > 0);
++    let high = mask(&app, 1);
++    ui(&mut app, json!({"highQuality": false}));
++    selected(&mut app);
++    assert_eq!(low.as_ref(), mask(&app, 3).as_ref());
++
++    ui(&mut app, json!({"commit": true}));
++    frames(&mut app, 2);
++    let doc = &app.session.active().unwrap().doc;
++    let committed = doc.selection.as_ref().unwrap();
++    let assert_coverage = |first: &Surface, second: &Surface, span: Rect| {
++        let first = photocraft_algo::selection::mask_from_surface(Some(first), span);
++        let second = photocraft_algo::selection::mask_from_surface(Some(second), span);
++        let mismatch = first.iter().zip(&second).position(|(a, b)| a.to_bits() != b.to_bits());
++        assert!(mismatch.is_none(), "{depth}-bit mask differs at pixel {mismatch:?}");
++    };
++    assert_coverage(&high, committed, doc.bounds());
++    let high = photocraft_algo::selection::mask_from_surface(Some(committed), doc.bounds());
++    let low = photocraft_algo::selection::mask_from_surface(Some(&low), Rect::new(0, 0, 1200, 200));
++    for y in 0..200 {
++        for x in 0..1200 {
++            let mut expected = 0.0f32;
++            for dy in 0..3 {
++                for dx in 0..3 {
++                    expected = expected.max(high[(y * 3 + dy) * 3600 + x * 3 + dx]);
++                }
++            }
++            assert_eq!(low[y * 1200 + x].to_bits(), expected.to_bits(), "{depth}-bit preview at ({x},{y})");
++        }
++    }
+ }
+ 
+ /// Queues one pointer event and runs frames, so the tool host delivers it to the workspace's canvas.
+@@ -221,6 +388,41 @@ fn real_time_refinement_previews_the_stroke_being_drawn() {
+     }
+ }
+ 
++#[test]
++fn changing_preview_quality_during_a_real_time_stroke_preserves_the_pending_edit() {
++    let mut app = app_sized(3600, 120);
++    open(&mut app).unwrap();
++    ui(&mut app, json!({"view": "marchingAnts", "realTime": true}));
++    brush_size(&mut app, 18.0);
++    selected(&mut app);
++    pointer(&mut app, json!({"kind": "down", "x": 1700, "y": 55, "pressure": 1.0}));
++    pointer(&mut app, json!({"kind": "move", "x": 1800, "y": 55, "pressure": 1.0}));
++    selected(&mut app);
++    assert_eq!(ants_k(&app), 3);
++    assert_eq!(recorded(&app).0, 0);
++    let low_request = last_request(&app).unwrap();
++    assert_eq!(low_request.session.edits.len(), 1);
++
++    ui(&mut app, json!({"highQuality": true}));
++    selected(&mut app);
++    let high_request = last_request(&app).unwrap();
++    assert_eq!(ants_k(&app), 1);
++    assert_eq!(recorded(&app).0, 0);
++    assert_eq!(serde_json::to_value(&high_request.session.edits).unwrap(), serde_json::to_value(&low_request.session.edits).unwrap());
++    pointer(&mut app, json!({"kind": "up", "x": 1800, "y": 55}));
++    selected(&mut app);
++    assert_eq!(recorded(&app).0, 1);
++    let drawn = Arc::clone(&lock(&src(&app).shared.ants.cell).as_ref().unwrap().0);
++    ui(&mut app, json!({"commit": true}));
++    let doc = &app.session.active().unwrap().doc;
++    let committed = doc.selection.as_ref().unwrap();
++    assert!(drawn.sample_channel(1750, 55, 0) > 0.5);
++    assert!(
++        photocraft_algo::selection::mask_from_surface(Some(&drawn), doc.bounds())
++            == photocraft_algo::selection::mask_from_surface(Some(committed), doc.bounds())
++    );
++}
++
+ /// Opening again while the workspace is open keeps its work and says why.
+ #[test]
+ fn opening_again_keeps_the_open_workspace() {
